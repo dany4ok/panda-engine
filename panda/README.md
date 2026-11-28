@@ -78,7 +78,9 @@ Panda Engine API. Use `panda.exe --console` to open the legacy text menu.
   (OpenChamber); `O` therefore also writes a V1-compatible view with an isolated data
   directory under `panda\state\opencode-v1*` and launches the CLI with `XDG_CONFIG_HOME`
   / `XDG_DATA_HOME` pointed there. That is what makes all Panda Engine models — including
-  `panda/gyro-gyro-s` — appear in the CLI's model picker.
+  `panda/gyro-gyro-s` — appear in the CLI's model picker. If another tool removed a Panda
+  model definition from the live config, `O` restores it from the bundled `config/opencode.json`
+  before syncing, so the selected ID is never dangling.
 - `-AutoStart` skips the menu and starts the active model; `-ResetState` replays
   first-run setup; `-DryRun` prints actions without downloading or starting anything.
   These are console-mode switches: passing any of them to `panda.exe` routes the

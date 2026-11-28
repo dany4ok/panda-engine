@@ -1755,8 +1755,31 @@ function Sync-OpenCodeConfig($m) {
     try { $cfg = Get-Content -LiteralPath $script:OpenCodeCfg -Raw -Encoding UTF8 | ConvertFrom-Json }
     catch { Write-Host '  ERROR: OpenCode config is not valid JSON.'; return $false }
     $api = 'http://127.0.0.1:' + $script:cat.ports.api + '/v1'
+
+    # Make sure the active model is actually declared in the live config. The live
+    # config can be edited by other tools and may lose a Panda model definition.
+    if ($m -and $m.provider) {
+        $parts = $m.provider -split '/', 2
+        if ($parts.Count -eq 2) {
+            $providerName = $parts[0]
+            $modelId = $parts[1]
+            $bundledPath = Join-Path $script:Repo 'config\opencode.json'
+            if (Test-Path -LiteralPath $bundledPath) {
+                $bundled = Get-Content -LiteralPath $bundledPath -Raw -Encoding UTF8 | ConvertFrom-Json
+                if (-not $cfg.providers.PSObject.Properties[$providerName] -and $bundled.providers.PSObject.Properties[$providerName]) {
+                    $cfg.providers | Add-Member -NotePropertyName $providerName -NotePropertyValue $bundled.providers.$providerName -Force
+                    Write-Host ("  Restored missing OpenCode provider: " + $providerName)
+                }
+                if ($cfg.providers.PSObject.Properties[$providerName] -and -not $cfg.providers.$providerName.models.PSObject.Properties[$modelId] -and $bundled.providers.PSObject.Properties[$providerName] -and $bundled.providers.$providerName.models.PSObject.Properties[$modelId]) {
+                    $cfg.providers.$providerName.models | Add-Member -NotePropertyName $modelId -NotePropertyValue $bundled.providers.$providerName.models.$modelId -Force
+                    Write-Host ("  Restored missing OpenCode model: " + $m.provider)
+                }
+            }
+        }
+    }
+
     # Only providers declared as Panda-managed in the catalog are repointed.
-    # The live OpenCode config also holds unrelated providers (strata, ollama, ...)
+    # The live OpenCode config also holds unrelated providers (ollama, ...)
     # that must keep their own endpoints.
     foreach ($name in @($script:cat.managedProviders)) {
         if ($cfg.providers.PSObject.Properties[$name]) { $cfg.providers.$name.settings.baseURL = $api }

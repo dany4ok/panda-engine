@@ -1986,8 +1986,8 @@ function Start-ManagerAction([string]$Action, [string]$SelectedModelId = '', [in
         'Status' { 15 }
         'Initialize' { 60 }
         'Install' { 14400 }
-        'Start' { 120 }
-        'Stop' { 60 }
+        'Start' { 240 }
+        'Stop' { 120 }
         'SetActive' { 30 }
         'SetContext' { 30 }
         'SetGameMode' { 30 }
