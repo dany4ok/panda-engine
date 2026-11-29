@@ -669,6 +669,14 @@ public static class PandaAppIdentity {
                     </StackPanel>
                   </Grid>
                   <StackPanel Margin="0,14,0,0">
+                    <TextBlock Text="PARALLEL CONVERSATIONS" FontSize="10" FontWeight="Bold" Foreground="#77849A" Margin="0,0,0,6"/>
+                    <ComboBox x:Name="ConcurrencyBox" Height="42" Padding="10,6" FontSize="13"
+                              BorderBrush="#DDE3EC" Background="#FFFFFF" AutomationProperties.Name="Parallel conversations">
+                      <ComboBoxItem Content="1 - one conversation" Tag="1"/>
+                      <ComboBoxItem Content="2 - two conversations at once" Tag="2"/>
+                    </ComboBox>
+                  </StackPanel>
+                  <StackPanel Margin="0,14,0,0">
                     <TextBlock Text="READ PICTURES" FontSize="10" FontWeight="Bold" Foreground="#77849A" Margin="0,0,0,6"/>
                     <ComboBox x:Name="ReadPicturesBox" Height="42" Padding="10,6" FontSize="13"
                               BorderBrush="#DDE3EC" Background="#F4F7FB" IsEnabled="False"
@@ -677,7 +685,7 @@ public static class PandaAppIdentity {
                       <ComboBoxItem Content="Managed by selected runtime"/>
                     </ComboBox>
                   </StackPanel>
-                  <TextBlock x:Name="ContextHelp" Text="Context applies on the next model start; it never restarts the active service."
+                  <TextBlock x:Name="ContextHelp" Text="Context and parallel conversations apply on the next model start; the active service is never restarted."
                              FontSize="11" Foreground="#69768A" Margin="0,7,0,16" TextWrapping="Wrap"/>
                   <Border Background="#F4F7FB" BorderBrush="#E4EAF2" BorderThickness="1" CornerRadius="11" Padding="15">
                     <StackPanel>
@@ -727,7 +735,7 @@ public static class PandaAppIdentity {
               <Border Background="#FFFFFF" BorderBrush="#E1E6ED" BorderThickness="1" CornerRadius="14" Padding="20" Margin="0,12,0,0">
                 <StackPanel>
                   <TextBlock Text="Availability" FontSize="16" FontWeight="SemiBold" Foreground="#17243A"/>
-                  <TextBlock Text="Context and Game Mode are the supported Panda Engine settings. Drafting, image-reading policy, and computer-use permissions remain controlled by the selected runtime or OpenCode."
+                  <TextBlock Text="Context, parallel conversations and Game Mode are the supported Panda Engine settings. Drafting, image-reading policy, and computer-use permissions remain controlled by the selected runtime or OpenCode."
                              FontSize="11" Foreground="#69768A" Margin="0,8,0,0" TextWrapping="Wrap"/>
                   <Border Background="#EAF7F1" CornerRadius="8" Padding="10" Margin="0,14,0,0">
                     <TextBlock Text="No setting on this page issues a stop or model-switch command."
@@ -933,6 +941,7 @@ $script:ActionProgress = $script:Window.FindName('ActionProgress')
 $script:ActionProgressText = $script:Window.FindName('ActionProgressText')
 $script:SettingsModelBox = $script:Window.FindName('SettingsModelBox')
 $script:ContextBox = $script:Window.FindName('ContextBox')
+$script:ConcurrencyBox = $script:Window.FindName('ConcurrencyBox')
 $script:ReadPicturesBox = $script:Window.FindName('ReadPicturesBox')
 $script:ContextHelp = $script:Window.FindName('ContextHelp')
 $script:GameModeToggle = $script:Window.FindName('GameModeToggle')
@@ -1009,6 +1018,18 @@ function Add-ContextChoice([string]$Label, [int]$Value) {
     $null = $script:ContextBox.Items.Add($item)
 }
 
+function Update-ConcurrencyAvailability {
+    $model = Get-SettingsModel
+    if (-not $model -or $model.kind -ne 'inkling' -or -not $script:ContextBox.SelectedItem) { return }
+    $context = [int]$script:ContextBox.SelectedItem.Tag
+    $two = @($script:ConcurrencyBox.Items | Where-Object { [int]$_.Tag -eq 2 } | Select-Object -First 1)
+    if ($two.Count -gt 0) { $two[0].IsEnabled = ($context -le 90112) }
+    if ($context -gt 90112 -and $script:ConcurrencyBox.SelectedItem -and [int]$script:ConcurrencyBox.SelectedItem.Tag -eq 2) {
+        $one = @($script:ConcurrencyBox.Items | Where-Object { [int]$_.Tag -eq 1 } | Select-Object -First 1)
+        if ($one.Count -gt 0) { $script:ConcurrencyBox.SelectedItem = $one[0] }
+    }
+}
+
 function Update-SettingsControls {
     $model = Get-SettingsModel
     if (-not $model) { return }
@@ -1017,23 +1038,28 @@ function Update-SettingsControls {
         $script:ContextBox.Items.Clear()
         if ($model.kind -eq 'mini') { $script:ReadPicturesBox.SelectedIndex = 0 } else { $script:ReadPicturesBox.SelectedIndex = 1 }
         $savedContext = if ($script:ApiStatus -and $script:ApiStatus.context) { [int]$script:ApiStatus.context } else { [int]$script:Catalog.ninfer.context }
+        $savedConcurrency = if ($script:ApiStatus -and $script:ApiStatus.concurrency) { [int]$script:ApiStatus.concurrency } else { [int]$script:Catalog.ninfer.concurrency }
         $gameMode = [bool]($script:ApiStatus -and $script:ApiStatus.gameMode)
         $script:GameModeToggle.IsEnabled = ($model.kind -eq 'mini') -and (-not $script:PreviewState)
         $script:GameModeToggle.IsChecked = ($model.kind -eq 'mini') -and $gameMode
         switch ([string]$model.kind) {
             'inkling' {
                 Add-ContextChoice '64K tokens' 65536
+                Add-ContextChoice '88K tokens' 90112
                 Add-ContextChoice '96K tokens' 98304
                 Add-ContextChoice '128K tokens' 131072
                 $script:ContextBox.IsEnabled = -not [bool]$script:PreviewState
-                $script:ContextHelp.Text = 'Inkling context is saved for the next start. The currently serving backend is not restarted.'
+                $script:ConcurrencyBox.IsEnabled = -not [bool]$script:PreviewState
+                $script:ContextHelp.Text = 'Saved for the next start. 88K with 2 parallel conversations is the tested safe limit; 128K supports 1 conversation only.'
                 $script:GameModeState.Text = 'Game Mode only applies to MiniCPM.'
-                $script:SettingsSaveMessage.Text = if ($script:PreviewState) { 'Demo preview is read-only.' } else { 'Context changes apply on the next start.' }
+                $script:SettingsSaveMessage.Text = if ($script:PreviewState) { 'Demo preview is read-only.' } else { 'Context and parallel conversations apply on the next start.' }
             }
             'mini' {
                 Add-ContextChoice '128K - Standard' 131072
                 Add-ContextChoice '64K - Adaptive Game Mode' 65536
                 $script:ContextBox.IsEnabled = -not [bool]$script:PreviewState
+                $script:ConcurrencyBox.IsEnabled = $false
+                $script:ConcurrencyBox.SelectedIndex = -1
                 $script:ContextHelp.Text = 'MiniCPM exposes its supported 128K standard and 64K adaptive Game Mode profiles; arbitrary context sizes are not offered.'
                 $script:GameModeState.Text = if ($gameMode) { 'Adaptive Game Mode is selected for the next MiniCPM start.' } else { 'Standard 128K profile is selected for the next MiniCPM start.' }
                 $script:SettingsSaveMessage.Text = if ($script:PreviewState) { 'Demo preview is read-only.' } else { 'Game Mode changes apply on the next MiniCPM start; the current backend is left running.' }
@@ -1041,6 +1067,8 @@ function Update-SettingsControls {
             'gyro' {
                 Add-ContextChoice '128K - Fixed by Gyro-S runtime' 131072
                 $script:ContextBox.IsEnabled = $false
+                $script:ConcurrencyBox.IsEnabled = $false
+                $script:ConcurrencyBox.SelectedIndex = -1
                 $script:ContextHelp.Text = 'Gyro-S context is fixed at 128K by its bundled runtime configuration.'
                 $script:GameModeState.Text = 'Game Mode only applies to MiniCPM; no Gyro-S setting is changed.'
                 $script:SettingsSaveMessage.Text = 'Gyro-S settings are read-only here.'
@@ -1048,6 +1076,8 @@ function Update-SettingsControls {
             default {
                 Add-ContextChoice 'Runtime default' $savedContext
                 $script:ContextBox.IsEnabled = $false
+                $script:ConcurrencyBox.IsEnabled = $false
+                $script:ConcurrencyBox.SelectedIndex = -1
                 $script:ContextHelp.Text = 'This runtime does not expose a context selector in Panda Engine.'
                 $script:GameModeState.Text = 'Game Mode only applies to MiniCPM.'
                 $script:SettingsSaveMessage.Text = 'No editable runtime settings are available for this model.'
@@ -1059,6 +1089,11 @@ function Update-SettingsControls {
         $selectedChoice = @($script:ContextBox.Items | Where-Object { [int]$_.Tag -eq $desiredContext } | Select-Object -First 1)
         if ($selectedChoice.Count -eq 0) { $selectedChoice = @($script:ContextBox.Items | Select-Object -First 1) }
         if ($selectedChoice.Count -gt 0) { $script:ContextBox.SelectedItem = $selectedChoice[0] }
+        if ($model.kind -eq 'inkling') {
+            $concurrencyChoice = @($script:ConcurrencyBox.Items | Where-Object { [int]$_.Tag -eq $savedConcurrency } | Select-Object -First 1)
+            if ($concurrencyChoice.Count -gt 0) { $script:ConcurrencyBox.SelectedItem = $concurrencyChoice[0] }
+            Update-ConcurrencyAvailability
+        }
         $fileNames = @()
         if ($model.artifact) { $fileNames += [string]$model.artifact }
         if ($model.files) { $fileNames += @($model.files | ForEach-Object { [string]$_.name }) }
@@ -1071,6 +1106,8 @@ function Update-SettingsControls {
             $script:GameModeToggle.IsChecked = $null
             $script:ContextBox.IsEnabled = $false
             $script:ContextBox.SelectedIndex = -1
+            $script:ConcurrencyBox.IsEnabled = $false
+            $script:ConcurrencyBox.SelectedIndex = -1
             $script:SaveSettingsButton.IsEnabled = $false
             $script:GameModeState.Text = 'Saved settings are unavailable.'
             $script:SettingsSaveMessage.Text = 'Refresh status before changing settings.'
@@ -1659,7 +1696,8 @@ function Save-SelectedSettings {
     if ($model.kind -eq 'inkling') {
         if (-not $script:ContextBox.SelectedItem) { return }
         $context = [int]$script:ContextBox.SelectedItem.Tag
-        Start-ManagerAction 'SetContext' ([string]$model.id) $context
+        $concurrency = if ($script:ConcurrencyBox.SelectedItem) { [int]$script:ConcurrencyBox.SelectedItem.Tag } else { -1 }
+        Start-ManagerAction 'SetContext' ([string]$model.id) $context '' $false $concurrency
     } elseif ($model.kind -eq 'mini') {
         $gameMode = ([bool]$script:GameModeToggle.IsChecked).ToString().ToLowerInvariant()
         Start-ManagerAction 'SetGameMode' ([string]$model.id) -1 $gameMode
@@ -2153,7 +2191,7 @@ function Read-ManagerResult($Pending) {
     return [pscustomobject]@{ success = $false; message = $errorText.Trim() }
 }
 
-function Start-ManagerAction([string]$Action, [string]$SelectedModelId = '', [int]$Context = -1, [string]$GameMode = '', [bool]$AuthorizeGyroStop = $false) {
+function Start-ManagerAction([string]$Action, [string]$SelectedModelId = '', [int]$Context = -1, [string]$GameMode = '', [bool]$AuthorizeGyroStop = $false, [int]$Concurrency = -1) {
     if ($script:PreviewState) {
         Set-ActionMessage 'Preview mode is read-only. Close this window to return to the live model library.'
         return
@@ -2183,6 +2221,7 @@ function Start-ManagerAction([string]$Action, [string]$SelectedModelId = '', [in
     if ($SelectedModelId) { $arguments += @('-ModelId', $SelectedModelId) }
     if ($Context -ge 0) { $arguments += @('-Context', [string]$Context) }
     if ($GameMode) { $arguments += @('-GameMode', $GameMode) }
+    if ($Concurrency -ge 0) { $arguments += @('-Concurrency', [string]$Concurrency) }
     if ($AuthorizeGyroStop) { $arguments += '-AuthorizeGyroStop' }
     $timeoutSeconds = switch ($Action) {
         'Status' { 15 }
@@ -2408,6 +2447,7 @@ $script:ContextBox.Add_SelectionChanged({
     if ($model -and $model.kind -eq 'mini') {
         $script:GameModeToggle.IsChecked = ([int]$script:ContextBox.SelectedItem.Tag -eq 65536)
     }
+    Update-ConcurrencyAvailability
 })
 $script:GameModeToggle.Add_Checked({
     if ($script:LoadingSettings) { return }

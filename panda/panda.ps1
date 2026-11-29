@@ -7,6 +7,7 @@ param(
     [string]$GuiAction = '',
     [string]$ModelId = '',
     [int]$Context = -1,
+    [int]$Concurrency = -1,
     [string]$GameMode = '',
     [switch]$AuthorizeGyroStop
 )
@@ -52,7 +53,11 @@ function Get-State {
             # States written before game mode existed have no gameMode key.
             if ($null -eq $s.PSObject.Properties['gameMode']) { Add-Member -InputObject $s -NotePropertyName gameMode -NotePropertyValue $false }
             if ($null -eq $s.PSObject.Properties['context']) { Add-Member -InputObject $s -NotePropertyName context -NotePropertyValue ([int]$script:cat.ninfer.context) }
-            if ([int]$s.context -notin @(65536, 98304, 131072)) { $s.context = [int]$script:cat.ninfer.context }
+            if ([int]$s.context -notin @(65536, 90112, 98304, 131072)) { $s.context = [int]$script:cat.ninfer.context }
+            # States written before parallel conversations existed have no concurrency key.
+            if ($null -eq $s.PSObject.Properties['concurrency']) { Add-Member -InputObject $s -NotePropertyName concurrency -NotePropertyValue ([int]$script:cat.ninfer.concurrency) }
+            if ([int]$s.concurrency -notin @(1, 2)) { $s.concurrency = [int]$script:cat.ninfer.concurrency }
+            if ([int]$s.context -gt 90112 -and [int]$s.concurrency -eq 2) { $s.concurrency = [int]$script:cat.ninfer.concurrency }
             # Keep the (informational) roots in state in sync with the catalog.
             $s.roots = @{ inkling = $script:cat.roots.knownInkling; mini = $script:cat.roots.knownMini; gyro = $script:cat.roots.knownGyro }
             return $s
@@ -65,6 +70,7 @@ function Get-State {
         active       = ''
         gameMode     = $false
         context      = [int]$script:cat.ninfer.context
+        concurrency  = [int]$script:cat.ninfer.concurrency
         roots        = @{ inkling = $script:cat.roots.knownInkling; mini = $script:cat.roots.knownMini; gyro = $script:cat.roots.knownGyro }
     }
 }
@@ -1487,7 +1493,8 @@ function Start-Model($m, $s, [switch]$AuthorizeGyroStop, [switch]$LockHeld) {
                 if ($m.kind -eq 'mini') {
                     $matchesSettings = (([string]$existingOwner.Role -eq 'GameGuard') -eq [bool]$s.gameMode)
                 } elseif ($m.kind -eq 'inkling') {
-                    $matchesSettings = Test-CommandLineArgumentValue ([string]$existing.CommandLine) '--max-context' ([string][int]$s.context)
+                    $matchesSettings = (Test-CommandLineArgumentValue ([string]$existing.CommandLine) '--max-context' ([string][int]$s.context)) -and
+                                       (Test-CommandLineArgumentValue ([string]$existing.CommandLine) '--max-concurrency' ([string][int]$s.concurrency))
                 }
                 if ($matchesSettings) {
                     if (-not (Wait-ManagedBackendReady $m $backendPort $existingOwner)) { return $false }
@@ -1530,6 +1537,11 @@ function Start-Model($m, $s, [switch]$AuthorizeGyroStop, [switch]$LockHeld) {
                 $cfg = if (Test-Path -LiteralPath $cfgPath) { Get-Content -LiteralPath $cfgPath -Raw -Encoding UTF8 | ConvertFrom-Json } else { @{} }
                 $cfg.artifact = $m.artifact
                 $cfg.context  = [int]$s.context
+                if ($null -eq $cfg.PSObject.Properties['concurrency']) {
+                    $cfg | Add-Member -NotePropertyName concurrency -NotePropertyValue ([int]$s.concurrency)
+                } else {
+                    $cfg.concurrency = [int]$s.concurrency
+                }
                 $cfg.reasoning = $script:cat.ninfer.reasoning
                 $cfg.port     = $backendPort
                 ($cfg | ConvertTo-Json -Depth 5) | Set-Content -LiteralPath $cfgPath -Encoding UTF8
@@ -1890,6 +1902,7 @@ function Get-GuiStatus {
         apiConflict    = [bool]$apiConflict
         backendRunning = $backendRunning
         context        = [int]$s.context
+        concurrency    = [int]$s.concurrency
         gameMode       = [bool]$s.gameMode
         routeModel     = $routeModel
         routeName      = $(if ($route -and $backendRunning) { [string]$route.name } else { '' })
@@ -1898,7 +1911,7 @@ function Get-GuiStatus {
     }
 }
 
-function Invoke-GuiAction([string]$Action, [string]$SelectedModelId, [int]$Context, [string]$GameMode, [switch]$AuthorizeGyroStop) {
+function Invoke-GuiAction([string]$Action, [string]$SelectedModelId, [int]$Context, [string]$GameMode, [int]$Concurrency, [switch]$AuthorizeGyroStop) {
     try {
         $s = Get-State
         switch ($Action.ToLowerInvariant()) {
@@ -1966,19 +1979,28 @@ function Invoke-GuiAction([string]$Action, [string]$SelectedModelId, [int]$Conte
             'setcontext' {
                 $m = Find-Model $SelectedModelId
                 if (-not $m) { return [pscustomobject]@{ success = $false; message = 'Model is not in the Panda Engine catalog.' } }
-                if ($m.kind -ne 'inkling' -or $Context -notin @(65536, 98304, 131072)) {
-                    return [pscustomobject]@{ success = $false; message = 'Context must be an allowed Inkling next-start value: 65536, 98304, or 131072.' }
+                if ($m.kind -ne 'inkling' -or $Context -notin @(65536, 90112, 98304, 131072)) {
+                    return [pscustomobject]@{ success = $false; message = 'Context must be an allowed Inkling next-start value: 65536, 90112, 98304, or 131072.' }
+                }
+                if ($Concurrency -ge 0 -and $Concurrency -notin @(1, 2)) {
+                    return [pscustomobject]@{ success = $false; message = 'Parallel conversations must be 1 or 2.' }
+                }
+                $effectiveConcurrency = if ($Concurrency -ge 0) { [int]$Concurrency } else { [int](Get-State).concurrency }
+                if ($effectiveConcurrency -eq 2 -and $Context -gt 90112) {
+                    return [pscustomobject]@{ success = $false; message = '2 parallel conversations require context 90112 (88K) or less; lower the context or select 1.' }
                 }
                 $mutex = Enter-BackendLifecycleLock
                 if (-not $mutex) { return [pscustomobject]@{ success = $false; message = 'Another backend lifecycle action is in progress; settings were not changed.' } }
                 try {
                     $s = Get-State
                     $s.context = [int]$Context
+                    if ($Concurrency -ge 0) { $s.concurrency = [int]$Concurrency }
                     Save-State $s
                 } finally {
                     Exit-BackendLifecycleLock $mutex
                 }
-                return [pscustomobject]@{ success = $true; message = ('Inkling context ' + $Context + ' saved for the next start; the running backend was not changed.') }
+                $detail = if ($Concurrency -ge 0) { ('Inkling context ' + $Context + ' with ' + $Concurrency + ' parallel conversation(s)') } else { ('Inkling context ' + $Context) }
+                return [pscustomobject]@{ success = $true; message = ($detail + ' saved for the next start; the running backend was not changed.') }
             }
             'setgamemode' {
                 $m = Find-Model $SelectedModelId
@@ -2080,7 +2102,7 @@ function Invoke-GuiAction([string]$Action, [string]$SelectedModelId, [int]$Conte
 }
 
 if ($GuiAction) {
-    $result = Invoke-GuiAction $GuiAction $ModelId $Context $GameMode -AuthorizeGyroStop:$AuthorizeGyroStop
+    $result = Invoke-GuiAction $GuiAction $ModelId $Context $GameMode $Concurrency -AuthorizeGyroStop:$AuthorizeGyroStop
     $result | ConvertTo-Json -Depth 12 -Compress
     return
 }

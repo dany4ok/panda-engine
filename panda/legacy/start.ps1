@@ -27,7 +27,7 @@ try {
 } catch {}
 $ApprovedNinferDirs = @($NinferDir)
 if ($KnownInkling) { $ApprovedNinferDirs += (Join-Path $KnownInkling 'ninfer') }
-$Contexts   = @(65536, 98304, 131072)
+$Contexts   = @(65536, 90112, 98304, 131072)
 $Reasons    = @('minimal','low','medium','high','xhigh','max')
 
 $script:PrevMetrics = $null
@@ -331,10 +331,14 @@ function Start-Ninfer($c) {
     New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
     New-Item -ItemType Directory -Force -Path $RunDir | Out-Null
     Write-Host ("Starting NInfer: {0}" -f $exe)
+    $concurrency = if ($c.PSObject.Properties['concurrency']) { [int]$c.concurrency } else { 1 }
+    if ($concurrency -notin @(1, 2)) { $concurrency = 1 }
     $argLine = '"' + $art + '" --model-id inkling-2-mini --max-context ' + [string]$c.context +
         ' --kv-capacity ' + [string]$c.context + ' --expert-residency device --vision --spec none' +
         ' --reasoning-loop conclude --presence-penalty 0 --frequency-penalty 0 --structured-output' +
-        ' --host 127.0.0.1 --port ' + [string]$c.port
+        ' --max-concurrency ' + [string]$concurrency
+    if ($concurrency -gt 1) { $argLine += ' --concurrent-prefill' }
+    $argLine += ' --host 127.0.0.1 --port ' + [string]$c.port
     $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
     $p = Start-Process -FilePath $exe -ArgumentList $argLine -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $LogDir "ninfer-$stamp.out.log") -RedirectStandardError (Join-Path $LogDir "ninfer-$stamp.err.log")
     $owner = $null

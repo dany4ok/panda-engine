@@ -18,6 +18,7 @@
     "assetMatch": "ninfer-windows-x64-cuda13.4-*120a*.7z.001",
     "exe": "ninfer-serve.exe",
     "context": 131072,
+    "concurrency": 1,
     "reasoning": "low"
   },
   "game": {

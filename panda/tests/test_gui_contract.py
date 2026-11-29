@@ -186,11 +186,30 @@ class PandaGuiContractTests(unittest.TestCase):
             for operation in forbidden:
                 self.assertNotIn(operation, action_block)
             self.assertIn("Save-State", action_block)
-        self.assertIn("$Context -notin @(65536, 98304, 131072)", context_block)
+        self.assertIn("$Context -notin @(65536, 90112, 98304, 131072)", context_block)
         self.assertIn("$m.kind -ne 'mini'", game_mode_block)
         self.assertIn("no backend was stopped or restarted", game_mode_block)
-        self.assertIn("if ([int]$s.context -notin @(65536, 98304, 131072))", self.manager)
+        self.assertIn("if ([int]$s.context -notin @(65536, 90112, 98304, 131072))", self.manager)
         self.assertIn("$modeValue -eq 'true' -and -not (Test-GameGuard)", game_mode_block)
+
+    def test_parallel_conversation_validation_guards_unsupported_context(self):
+        context_block = extract_braced_block(self.manager, "'setcontext' {")
+        self.assertIn("$Concurrency -notin @(1, 2)", context_block)
+        self.assertIn("$effectiveConcurrency -eq 2 -and $Context -gt 90112", context_block)
+        self.assertIn("if ([int]$s.context -gt 90112 -and [int]$s.concurrency -eq 2)", self.manager)
+        self.assertIn("if ($Concurrency -ge 0) { $s.concurrency = [int]$Concurrency }", context_block)
+        self.assertIn("Update-ConcurrencyAvailability", self.gui)
+
+    def test_parallel_conversation_reaches_launcher_and_gui(self):
+        launcher = (ROOT / "panda" / "legacy" / "start.ps1").read_text(encoding="utf-8-sig")
+        launch_block = extract_braced_block(launcher, "function Start-Ninfer(")
+        self.assertIn("$c.PSObject.Properties['concurrency']", launch_block)
+        self.assertIn("' --max-concurrency ' + [string]$concurrency", launch_block)
+        self.assertIn("--concurrent-prefill", launch_block)
+        self.assertIn("2 - two conversations at once", self.gui)
+        self.assertIn("88K tokens", self.gui)
+        self.assertIn("$cfg | Add-Member -NotePropertyName concurrency", self.manager)
+        self.assertIn("concurrency    = [int]$s.concurrency", self.manager)
 
     def test_gyro_stop_requires_explicit_manager_authorization(self):
         stop_block = extract_braced_block(self.manager, "function Stop-CurrentEngine(")

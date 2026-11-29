@@ -86,6 +86,18 @@ Panda Engine API. Use `panda.exe --console` to open the legacy text menu.
   These are console-mode switches: passing any of them to `panda.exe` routes the
   launcher to `panda.exe --console` so the flag is not silently discarded.
 
+### Inkling context and parallel conversations
+
+The GUI's Model settings expose two Inkling next-start settings: context
+(64K, 88K, 96K or 128K) and parallel conversations (1 or 2). They are stored in
+launcher state, written to `config.json` at start, and passed to NInfer as
+`--max-context`, `--kv-capacity` and `--max-concurrency`; `--concurrent-prefill`
+is added when 2 is selected. Saving a setting never restarts a running backend.
+
+Measured on an RTX 5070 Ti 16 GB with Q2_K_XL: 88K (90112) with 2 conversations
+runs at ~171 tok/s aggregate with no errors over 150 s; 92K (94208) and above
+fail to start with 2 lanes, and 128K works with only 1. Prefer 88K for parallel work.
+
 ### Game mode (`G`)
 
 Only for MiniCPM. With it on, START runs Panda Engine's adaptive VRAM guard
