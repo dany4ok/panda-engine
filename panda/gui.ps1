@@ -1684,6 +1684,7 @@ function Update-TrayMenu {
     if (-not $script:TrayMenu) { return }
     foreach ($item in @($script:TrayModelItems)) {
         try { $script:TrayMenu.Items.Remove($item) } catch {}
+        try { $item.Dispose() } catch {}
     }
     $script:TrayModelItems = @()
     foreach ($model in @($script:Models)) {
@@ -1748,7 +1749,7 @@ function Update-TaskStats($Metrics) {
         $script:StatTtft.ToolTip = 'NInfer estimate: prompt_seconds_total / requests_total (prefill time per request). Not a true TTFT.'
         $script:StatAvgTps.ToolTip = 'NInfer: tokens_predicted_total / tokens_predicted_seconds_total.'
         $script:StatReadPs.ToolTip = 'NInfer: prompt_tokens_total / prompt_seconds_total.'
-        $script:TaskStatsNote.Text = 'NInfer totals only: TTS/TTFT are estimates; no per-request log is exposed.'
+        $script:TaskStatsNote.Text = 'NInfer lifetime totals (not a time window): TTS/TTFT are estimates; no per-request log is exposed.'
         return
     }
     $requests = @($Metrics.requests)
@@ -1821,9 +1822,7 @@ function Update-TaskStats($Metrics) {
     $script:StatAvgTps.ToolTip = 'Since start: output_tokens / decode_ms. Resets when the backend restarts.'
     $script:StatReadPs.ToolTip = 'Since start: fresh prompt tokens (prompt_tokens - reused) / prompt_ms. Resets when the backend restarts.'
 
-    if ($script:IsNinferFeed) {
-        $note = 'NInfer has no per-request log; only totals are available.'
-    } elseif ($tasks.Count -eq 0) {
+    if ($tasks.Count -eq 0) {
         $note = 'No request telemetry yet.'
     } elseif ($window.Count -eq 0) {
         $note = 'No verified outcomes in the last {0}m window.' -f $minutes

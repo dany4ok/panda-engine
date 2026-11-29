@@ -100,9 +100,12 @@ class PandaGuiContractTests(unittest.TestCase):
 
     def test_tray_hides_on_close_and_can_exit(self):
         self.assertIn("System.Windows.Forms.NotifyIcon", self.gui)
-        self.assertIn("$script:ExitRequested", self.gui)
-        self.assertIn("$eventArgs.Cancel = $true", self.gui)
-        self.assertIn("$script:Window.Hide()", self.gui)
+        closing_block = extract_braced_block(self.gui, "$script:Window.Add_Closing({")
+        self.assertIn("$eventArgs.Cancel = $true", closing_block)
+        self.assertIn("$script:Window.Hide()", closing_block)
+        tray_block = self.gui[self.gui.index("$script:TrayMenu = New-Object"):self.gui.index("$script:TrayIcon.Visible = $true")]
+        for label in ("Open Panda Engine", "Exit", "INSTALLED MODELS"):
+            self.assertIn(label, tray_block)
         self.assertIn("Update-TrayMenu", self.gui)
 
     def test_close_hides_to_tray_without_ending_the_message_loop(self):
@@ -118,15 +121,27 @@ class PandaGuiContractTests(unittest.TestCase):
         self.assertIn("Close-PandaWindow", request_block)
         exit_block = extract_braced_block(self.gui, "$exitItem.Add_Click(")
         self.assertIn("Request-PandaExit", exit_block)
-        self.assertIn("if ($script:ExitAfterStop -and $pending.Action -eq 'Stop')", self.gui)
+        tick_block = extract_braced_block(self.gui, "$script:ActionTimer.Add_Tick({")
+        self.assertIn("if ($script:ExitAfterStop -and $pending.Action -eq 'Stop')", tick_block)
         closed_block = extract_braced_block(self.gui, "function Close-PandaWindow {")
         self.assertIn("$script:ExitRequested = $true", closed_block)
         self.assertIn("$script:Window.Close()", closed_block)
 
     def test_second_launch_restores_the_running_window(self):
-        self.assertIn("[PandaGuiInstance]::TryClaim()", self.gui)
-        self.assertIn("[PandaGuiInstance]::RequestShow()", self.gui)
-        self.assertIn("[PandaGuiInstance]::HookShow(", self.gui)
+        claim_block = extract_braced_block(self.gui, "if (-not [PandaGuiInstance]::TryClaim())")
+        self.assertIn("[PandaGuiInstance]::RequestShow()", claim_block)
+        self.assertIn("exit", claim_block)
+        initialized_block = extract_braced_block(self.gui, "$script:Window.Add_SourceInitialized({")
+        self.assertIn("[PandaGuiInstance]::HookShow(", initialized_block)
+        self.assertIn("$script:Window.Show()", initialized_block)
+        self.assertIn("$script:Window.Activate()", initialized_block)
+
+    def test_tray_menu_disposes_replaced_items_and_ninfer_note_states_lifetime(self):
+        tray_block = extract_braced_block(self.gui, "function Update-TrayMenu {")
+        self.assertIn("$item.Dispose()", tray_block)
+        stats_block = extract_braced_block(self.gui, "function Update-TaskStats(")
+        self.assertIn("NInfer lifetime totals", stats_block)
+        self.assertNotIn("NInfer has no per-request log", stats_block)
 
     def test_speed_metric_is_explicitly_unreported_by_default(self):
         speed_metric = next(element for element in self.xaml.iter() if element.attrib.get(f"{{{XAML_NS['x']}}}Name") == "MetricSpeed")
