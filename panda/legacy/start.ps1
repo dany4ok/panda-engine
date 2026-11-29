@@ -338,6 +338,7 @@ function Start-Ninfer($c) {
         ' --reasoning-loop conclude --presence-penalty 0 --frequency-penalty 0 --structured-output' +
         ' --max-concurrency ' + [string]$concurrency
     if ($concurrency -gt 1) { $argLine += ' --concurrent-prefill' }
+    if ($c.artifact -like '*Q2_K_XL*') { $argLine += ' --kv-dtype rk4v4 --fast-prefill-kernel' }
     $argLine += ' --host 127.0.0.1 --port ' + [string]$c.port
     $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
     $p = Start-Process -FilePath $exe -ArgumentList $argLine -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $LogDir "ninfer-$stamp.out.log") -RedirectStandardError (Join-Path $LogDir "ninfer-$stamp.err.log")
