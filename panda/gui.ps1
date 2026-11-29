@@ -109,8 +109,65 @@ $script:StatusUnavailable = $false
 $script:AfterStatusMessage = ''
 $script:SettingsActionPending = $false
 $script:PreviewState = $PreviewState
+$script:ExitRequested = $false
+$script:ExitAfterStop = $false
+$script:App = $null
+$script:TrayIcon = $null
+$script:TrayMenu = $null
+$script:TrayModelItems = @()
+$script:TraySwitchId = ''
+$script:TraySwitchName = ''
 
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+
+Add-Type -TypeDefinition @'
+using System;
+using System.Threading;
+using System.Runtime.InteropServices;
+using System.Windows.Interop;
+public static class PandaGuiInstance
+{
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern uint RegisterWindowMessage(string message);
+    [DllImport("user32.dll")]
+    private static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+    private static readonly uint ShowMessage = RegisterWindowMessage("PandaEngine.ShowWindow");
+    private static Mutex ownership;
+    public static bool TryClaim()
+    {
+        bool created;
+        ownership = new Mutex(true, @"Local\PandaEngine.Gui.v2", out created);
+        if (!created) { ownership.Dispose(); ownership = null; }
+        return created;
+    }
+    public static void RequestShow()
+    {
+        PostMessage(new IntPtr(0xFFFF), ShowMessage, IntPtr.Zero, IntPtr.Zero);
+    }
+    public static void HookShow(IntPtr hwnd, Action show)
+    {
+        HwndSource source = HwndSource.FromHwnd(hwnd);
+        if (source == null) return;
+        source.AddHook(delegate(IntPtr h, int msg, IntPtr w, IntPtr l, ref bool handled)
+        {
+            if ((uint)msg == ShowMessage)
+            {
+                handled = true;
+                try { show(); } catch { }
+            }
+            return IntPtr.Zero;
+        });
+    }
+}
+'@ -ReferencedAssemblies PresentationCore, WindowsBase, System.Xaml
+
+# Only one Panda Engine window may run. A second launch asks the running window
+# to come back instead of creating another copy and another tray icon.
+if (-not [PandaGuiInstance]::TryClaim()) {
+    [PandaGuiInstance]::RequestShow()
+    exit
+}
 
 # Give the GUI its own taskbar identity so Windows shows the Panda Engine icon
 # instead of grouping it under the generic powershell.exe button.
@@ -218,11 +275,6 @@ public static class PandaAppIdentity {
                 <Setter Property="Foreground" Value="#59677B"/>
                 <Setter Property="Cursor" Value="Arrow"/>
               </Trigger>
-              <DataTrigger Binding="{Binding ActionKind}" Value="SetActive">
-                <Setter TargetName="ActionSurface" Property="Background" Value="#E9EEF5"/>
-                <Setter TargetName="ActionSurface" Property="BorderBrush" Value="#DDE3EC"/>
-                <Setter Property="Foreground" Value="#27354B"/>
-              </DataTrigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
         </Setter.Value>
@@ -404,10 +456,9 @@ public static class PandaAppIdentity {
       </Grid>
     </Border>
     <Border Grid.Row="1" Background="#F8F9FB" BorderBrush="#DFE5ED" BorderThickness="1"
-            CornerRadius="12" Padding="14" Margin="0,0,0,10">
+            CornerRadius="10" Padding="10,8" Margin="0,0,0,8">
       <Grid>
         <Grid.RowDefinitions>
-          <RowDefinition Height="Auto"/>
           <RowDefinition Height="Auto"/>
           <RowDefinition Height="Auto"/>
           <RowDefinition Height="Auto"/>
@@ -417,60 +468,58 @@ public static class PandaAppIdentity {
             <ColumnDefinition Width="*"/>
             <ColumnDefinition Width="Auto"/>
           </Grid.ColumnDefinitions>
-          <StackPanel>
-            <TextBlock Text="SELECTED MODEL" FontSize="10" FontWeight="Bold" Foreground="#77849A"/>
-            <TextBlock x:Name="DetailsTitle" Text="Choose a model" FontSize="18" FontWeight="SemiBold"
-                       Foreground="#17243A" Margin="0,4,0,0" TextWrapping="Wrap"/>
+          <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+            <TextBlock x:Name="DetailsTitle" Text="Choose a model" FontSize="14" FontWeight="SemiBold"
+                       Foreground="#17243A" VerticalAlignment="Center"/>
             <TextBlock x:Name="DetailsId" Text="Select a card to inspect its catalog details."
-                       FontSize="11" Foreground="#69768A" Margin="0,3,0,0" TextWrapping="Wrap"/>
+                       FontSize="10" Foreground="#748196" Margin="8,0,0,1" VerticalAlignment="Bottom"/>
           </StackPanel>
-          <TextBlock Grid.Column="1" Text="Selection does not start a model" FontSize="11" Foreground="#69768A"
-                     VerticalAlignment="Center" Margin="16,0,0,0"/>
+          <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+            <Border Background="#EEF2F7" BorderBrush="#E1E6ED" BorderThickness="1" CornerRadius="7" Padding="7,2" Margin="0,0,6,0">
+              <StackPanel Orientation="Horizontal">
+                <TextBlock Text="Install  " FontSize="9" Foreground="#69768A" VerticalAlignment="Center"/>
+                <TextBlock x:Name="InstallValue" Text="-" FontSize="10" FontWeight="SemiBold" Foreground="#26344A" VerticalAlignment="Center"/>
+              </StackPanel>
+            </Border>
+            <Border Background="#EEF2F7" BorderBrush="#E1E6ED" BorderThickness="1" CornerRadius="7" Padding="7,2" Margin="0,0,6,0">
+              <StackPanel Orientation="Horizontal">
+                <TextBlock Text="Next start  " FontSize="9" Foreground="#69768A" VerticalAlignment="Center"/>
+                <TextBlock x:Name="ActiveValue" Text="-" FontSize="10" FontWeight="SemiBold" Foreground="#26344A" VerticalAlignment="Center"/>
+              </StackPanel>
+            </Border>
+            <Border Background="#EEF2F7" BorderBrush="#E1E6ED" BorderThickness="1" CornerRadius="7" Padding="7,2">
+              <StackPanel Orientation="Horizontal">
+                <TextBlock Text="Service  " FontSize="9" Foreground="#69768A" VerticalAlignment="Center"/>
+                <TextBlock x:Name="ServiceValue" Text="-" FontSize="10" FontWeight="SemiBold" Foreground="#26344A" VerticalAlignment="Center"/>
+              </StackPanel>
+            </Border>
+          </StackPanel>
         </Grid>
-        <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,11,0,10">
-          <Border Background="#EEF2F7" BorderBrush="#E1E6ED" BorderThickness="1" CornerRadius="8" Padding="10,6" Margin="0,0,8,0">
-            <StackPanel Orientation="Horizontal">
-              <TextBlock Text="Install  " FontSize="10" Foreground="#69768A"/>
-              <TextBlock x:Name="InstallValue" Text="-" FontSize="11" FontWeight="SemiBold" Foreground="#26344A"/>
-            </StackPanel>
-          </Border>
-          <Border Background="#EEF2F7" BorderBrush="#E1E6ED" BorderThickness="1" CornerRadius="8" Padding="10,6" Margin="0,0,8,0">
-            <StackPanel Orientation="Horizontal">
-              <TextBlock Text="Next start  " FontSize="10" Foreground="#69768A"/>
-              <TextBlock x:Name="ActiveValue" Text="-" FontSize="11" FontWeight="SemiBold" Foreground="#26344A"/>
-            </StackPanel>
-          </Border>
-          <Border Background="#EEF2F7" BorderBrush="#E1E6ED" BorderThickness="1" CornerRadius="8" Padding="10,6">
-            <StackPanel Orientation="Horizontal">
-              <TextBlock Text="Service  " FontSize="10" Foreground="#69768A"/>
-              <TextBlock x:Name="ServiceValue" Text="-" FontSize="11" FontWeight="SemiBold" Foreground="#26344A"/>
-            </StackPanel>
-          </Border>
-        </StackPanel>
-        <Expander x:Name="DetailsExpander" Grid.Row="2" Header="Provider and files" IsExpanded="False"
-                  IsEnabled="False" Foreground="#526174" FontSize="11" AutomationProperties.Name="Selected model provider and files">
-          <Grid Margin="4,8,4,2">
+        <Expander x:Name="DetailsExpander" Grid.Row="1" Header="Provider and files" IsExpanded="False" Margin="0,6,0,0"
+                  Padding="0" IsEnabled="False" Foreground="#526174" FontSize="10"
+                  AutomationProperties.Name="Selected model provider and files">
+          <Grid Margin="2,7,2,2">
             <Grid.ColumnDefinitions>
               <ColumnDefinition Width="0.8*"/>
               <ColumnDefinition Width="1.2*"/>
             </Grid.ColumnDefinitions>
             <StackPanel Grid.Column="0" Margin="0,0,12,0">
-              <TextBlock Text="Provider" FontSize="10" FontWeight="SemiBold" Foreground="#6A778A"/>
-              <TextBlock x:Name="ProviderValue" Text="-" FontSize="11" Foreground="#26344A" Margin="0,3,0,0" TextWrapping="Wrap"/>
+              <TextBlock Text="Provider" FontSize="9" FontWeight="SemiBold" Foreground="#6A778A"/>
+              <TextBlock x:Name="ProviderValue" Text="-" FontSize="10" Foreground="#26344A" Margin="0,2,0,0" TextWrapping="Wrap"/>
             </StackPanel>
             <StackPanel Grid.Column="1">
-              <TextBlock Text="Files" FontSize="10" FontWeight="SemiBold" Foreground="#6A778A"/>
-              <TextBlock x:Name="FilesValue" Text="-" FontSize="11" Foreground="#526174" Margin="0,3,0,0" TextWrapping="Wrap"/>
+              <TextBlock Text="Files" FontSize="9" FontWeight="SemiBold" Foreground="#6A778A"/>
+              <TextBlock x:Name="FilesValue" Text="-" FontSize="10" Foreground="#526174" Margin="0,2,0,0" TextWrapping="Wrap"/>
             </StackPanel>
           </Grid>
         </Expander>
-        <StackPanel Grid.Row="3" Margin="0,8,0,0">
+        <StackPanel Grid.Row="2" Margin="0,6,0,0">
           <TextBlock x:Name="GyroHint" Text="Gyro-S is bundled. If its local files are missing, Panda Engine has no catalog download action for it."
-                     FontSize="11" Foreground="#8B5B14" Background="#FFF6E5" Padding="9" TextWrapping="Wrap" Visibility="Collapsed"/>
+                     FontSize="10" Foreground="#8B5B14" Background="#FFF6E5" Padding="8,6" TextWrapping="Wrap" Visibility="Collapsed"/>
           <TextBlock x:Name="UnknownRouteHint" Text="The API route cannot be matched to this workspace's catalog. No listed model is marked Running; stop the API from its owning workspace if it is not yours."
-                     FontSize="11" Foreground="#8B5B14" Background="#FFF6E5" Padding="9" TextWrapping="Wrap" Visibility="Collapsed"/>
+                     FontSize="10" Foreground="#8B5B14" Background="#FFF6E5" Padding="8,6" TextWrapping="Wrap" Visibility="Collapsed"/>
           <TextBlock x:Name="MissingHint" Text="Bundled files are missing. No installer is available for this model."
-                     FontSize="11" Foreground="#8B5B14" Background="#FFF6E5" Padding="9" TextWrapping="Wrap" Visibility="Collapsed"/>
+                     FontSize="10" Foreground="#8B5B14" Background="#FFF6E5" Padding="8,6" TextWrapping="Wrap" Visibility="Collapsed"/>
         </StackPanel>
       </Grid>
     </Border>
@@ -529,13 +578,9 @@ public static class PandaAppIdentity {
                     <StackPanel Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right">
                       <TextBlock Text="{Binding Runtime}" FontSize="10" Foreground="#69768A"
                                  HorizontalAlignment="Center" Margin="0,0,0,5"/>
-                      <Button Content="{Binding ActionLabel}" Tag="ModelAction" Style="{StaticResource ModelActionButton}"
-                              IsEnabled="{Binding ActionEnabled}" ToolTip="{Binding ActionAccessibleName}"
-                              AutomationProperties.Name="{Binding ActionAccessibleName}"/>
                       <Button Content="Start now" Tag="QuickStart" Style="{StaticResource ModelActionButton}"
-                              Margin="0,6,0,0" Height="30" MinWidth="148" FontSize="11"
-                              Visibility="{Binding QuickStartVisible, Converter={StaticResource BoolToVisibility}}"
-                              IsEnabled="{Binding QuickStartEnabled}" ToolTip="{Binding QuickStartAccessibleName}"
+                              Height="34" IsEnabled="{Binding QuickStartEnabled}"
+                              ToolTip="{Binding QuickStartAccessibleName}"
                               AutomationProperties.Name="{Binding QuickStartAccessibleName}"/>
                     </StackPanel>
                   </Grid>
@@ -759,14 +804,37 @@ public static class PandaAppIdentity {
               <Border Background="#FFFFFF" BorderBrush="#E1E6ED" BorderThickness="1" CornerRadius="13" Padding="16" Margin="0,0,8,0">
                 <StackPanel>
                   <TextBlock Text="Context fill" FontSize="15" FontWeight="SemiBold" Foreground="#17243A"/>
-                  <Grid Width="120" Height="120" HorizontalAlignment="Center" Margin="0,12,0,2">
-                    <Ellipse Width="108" Height="108" Stroke="#EEF2F7" StrokeThickness="12" Fill="Transparent" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                    <Path x:Name="ContextArc" Stroke="#27B985" StrokeThickness="12" Fill="Transparent"
+                  <Grid Width="76" Height="76" HorizontalAlignment="Center" Margin="0,8,0,0">
+                    <Ellipse Width="66" Height="66" Stroke="#EEF2F7" StrokeThickness="9" Fill="Transparent" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    <Path x:Name="ContextArc" Stroke="#27B985" StrokeThickness="9" Fill="Transparent"
                           StrokeStartLineCap="Round" StrokeEndLineCap="Round" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"/>
-                    <TextBlock x:Name="ContextGaugeText" Text="0%" FontSize="24" FontWeight="Bold" Foreground="#26344A" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="ContextGaugeText" Text="0%" FontSize="16" FontWeight="Bold" Foreground="#26344A" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                   </Grid>
-                  <TextBlock x:Name="ContextFillValue" Text="Not reported" FontSize="17" FontWeight="Bold" Foreground="#26344A" HorizontalAlignment="Center" Margin="0,2,0,0"/>
-                  <TextBlock x:Name="ContextFillHint" Text="No token-usage feed is exposed by the current backend." FontSize="10" Foreground="#748196" TextWrapping="Wrap" HorizontalAlignment="Center" Margin="0,4,0,4"/>
+                  <TextBlock x:Name="ContextFillValue" Text="Not reported" FontSize="14" FontWeight="Bold" Foreground="#26344A" HorizontalAlignment="Center" Margin="0,2,0,0"/>
+                  <TextBlock x:Name="ContextFillHint" Text="No token-usage feed is exposed by the current backend." FontSize="9" Foreground="#748196" TextWrapping="Wrap" HorizontalAlignment="Center" Margin="0,2,0,0"/>
+                  <Border Background="#F7F9FC" CornerRadius="9" Padding="10" Margin="0,10,0,0">
+                    <StackPanel>
+                      <TextBlock Text="TASK &amp; THROUGHPUT" FontSize="9" FontWeight="Bold" Foreground="#77849A" Margin="0,0,0,6"/>
+                      <Grid>
+                        <Grid.RowDefinitions>
+                          <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                          <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                        <TextBlock Grid.Row="0" Text="TTS - window" FontSize="10" Foreground="#69768A"/>
+                        <TextBlock x:Name="StatTts" Grid.Row="0" Grid.Column="1" Text="N/A" FontSize="11" FontWeight="SemiBold" Foreground="#26344A"/>
+                        <TextBlock Grid.Row="1" Text="TSR - window" FontSize="10" Foreground="#69768A" Margin="0,4,0,0"/>
+                        <TextBlock x:Name="StatTsr" Grid.Row="1" Grid.Column="1" Text="N/A" FontSize="11" FontWeight="SemiBold" Foreground="#26344A" Margin="0,4,0,0"/>
+                        <TextBlock Grid.Row="2" Text="TTFT* - window" FontSize="10" Foreground="#69768A" Margin="0,4,0,0"/>
+                        <TextBlock x:Name="StatTtft" Grid.Row="2" Grid.Column="1" Text="N/A" FontSize="11" FontWeight="SemiBold" Foreground="#26344A" Margin="0,4,0,0"/>
+                        <TextBlock Grid.Row="3" Text="Avg t/s - since start" FontSize="10" Foreground="#69768A" Margin="0,4,0,0"/>
+                        <TextBlock x:Name="StatAvgTps" Grid.Row="3" Grid.Column="1" Text="N/A" FontSize="11" FontWeight="SemiBold" Foreground="#26344A" Margin="0,4,0,0"/>
+                        <TextBlock Grid.Row="4" Text="Read/s - since start" FontSize="10" Foreground="#69768A" Margin="0,4,0,0"/>
+                        <TextBlock x:Name="StatReadPs" Grid.Row="4" Grid.Column="1" Text="N/A" FontSize="11" FontWeight="SemiBold" Foreground="#26344A" Margin="0,4,0,0"/>
+                      </Grid>
+                      <TextBlock x:Name="TaskStatsNote" Text="No request telemetry yet." FontSize="9" Foreground="#748196" TextWrapping="Wrap" Margin="0,7,0,0"/>
+                    </StackPanel>
+                  </Border>
                 </StackPanel>
               </Border>
               <Border Grid.Column="1" Background="#FFFFFF" BorderBrush="#E1E6ED" BorderThickness="1" CornerRadius="13" Padding="16" Margin="8,0,0,0">
@@ -893,6 +961,12 @@ $script:ContextFillValue = $script:Window.FindName('ContextFillValue')
 $script:ContextGaugeText = $script:Window.FindName('ContextGaugeText')
 $script:ContextArc = $script:Window.FindName('ContextArc')
 $script:ContextFillHint = $script:Window.FindName('ContextFillHint')
+$script:StatTts = $script:Window.FindName('StatTts')
+$script:StatTsr = $script:Window.FindName('StatTsr')
+$script:StatTtft = $script:Window.FindName('StatTtft')
+$script:StatAvgTps = $script:Window.FindName('StatAvgTps')
+$script:StatReadPs = $script:Window.FindName('StatReadPs')
+$script:TaskStatsNote = $script:Window.FindName('TaskStatsNote')
 $script:MetricEnergy = $script:Window.FindName('MetricEnergy')
 $script:MetricSpeedDetail = $script:Window.FindName('MetricSpeedDetail')
 $script:MetricPrefill = $script:Window.FindName('MetricPrefill')
@@ -1160,6 +1234,9 @@ function Convert-PrometheusTelemetry([string]$Text) {
     $gpuClock = Get-PrometheusValue $Text 'ninfer:gpu_sm_clock_mhz'
     $decodeRate = Get-PrometheusValue $Text 'llamacpp:predicted_tokens_seconds'
     $prefillRate = Get-PrometheusValue $Text 'llamacpp:prompt_tokens_seconds'
+    $promptSeconds = Get-PrometheusValue $Text 'llamacpp:prompt_seconds_total'
+    $decodeSeconds = Get-PrometheusValue $Text 'llamacpp:tokens_predicted_seconds_total'
+    $failedRequests = Get-PrometheusValue $Text 'ninfer:requests_failed_total'
     $kvTokens = Get-PrometheusValue $Text 'llamacpp:kv_cache_tokens'
     $processing = Get-PrometheusValue $Text 'llamacpp:requests_processing'
     $requestsTotal = Get-PrometheusValue $Text 'ninfer:requests_total'
@@ -1233,9 +1310,12 @@ function Convert-PrometheusTelemetry([string]$Text) {
             prompt_tokens = $promptTotal
             reused = 0.0
             output_tokens = $outputTokens
+            prompt_ms = if ($null -ne $promptSeconds) { $promptSeconds * 1000.0 } else { $null }
+            decode_ms = if ($null -ne $decodeSeconds) { $decodeSeconds * 1000.0 } else { $null }
+            failed = $failedRequests
         }
         conversation_cache = $null
-        time = Get-PrometheusValue $Text 'ninfer:uptime_seconds'
+        time = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
     }
 }
 
@@ -1268,11 +1348,11 @@ function Set-ContextGauge([double]$Fraction) {
     $sweep = [Math]::Min(359.99, $fraction * 360)
     $startRad = -[Math]::PI / 2
     $endRad = $startRad + ($sweep * [Math]::PI / 180)
-    $radius = 54.0
-    $x0 = 60 + $radius * [Math]::Cos($startRad)
-    $y0 = 60 + $radius * [Math]::Sin($startRad)
-    $x1 = 60 + $radius * [Math]::Cos($endRad)
-    $y1 = 60 + $radius * [Math]::Sin($endRad)
+    $radius = 33.0
+    $x0 = 38 + $radius * [Math]::Cos($startRad)
+    $y0 = 38 + $radius * [Math]::Sin($startRad)
+    $x1 = 38 + $radius * [Math]::Cos($endRad)
+    $y1 = 38 + $radius * [Math]::Sin($endRad)
     $largeArc = if ($sweep -gt 180) { 1 } else { 0 }
     $geometry = [string]::Format([Globalization.CultureInfo]::InvariantCulture,
         'M {0:F2},{1:F2} A {2:F2},{2:F2} 0 {3} 1 {4:F2},{5:F2}', $x0, $y0, $radius, $largeArc, $x1, $y1)
@@ -1566,6 +1646,7 @@ function Update-LiveMetrics {
     } else {
         $script:ConversationCacheText.Text = 'Cache reuse details appear when the selected runtime reports them; Panda Engine does not fabricate token or request measurements.'
     }
+    Update-TaskStats $metrics
 }
 
 function Save-SelectedSettings {
@@ -1587,6 +1668,172 @@ function Save-SelectedSettings {
     }
 }
 
+function Show-TrayBalloon([string]$Title, [string]$Text, [string]$Kind = 'Info') {
+    if (-not $script:TrayIcon) { return }
+    try {
+        $icon = switch ($Kind) {
+            'Error' { [System.Windows.Forms.ToolTipIcon]::Error }
+            'Warning' { [System.Windows.Forms.ToolTipIcon]::Warning }
+            default { [System.Windows.Forms.ToolTipIcon]::Info }
+        }
+        $script:TrayIcon.ShowBalloonTip(5000, $Title, $Text, $icon)
+    } catch {}
+}
+
+function Update-TrayMenu {
+    if (-not $script:TrayMenu) { return }
+    foreach ($item in @($script:TrayModelItems)) {
+        try { $script:TrayMenu.Items.Remove($item) } catch {}
+    }
+    $script:TrayModelItems = @()
+    foreach ($model in @($script:Models)) {
+        if (-not $model.Installed) { continue }
+        $label = [string]$model.Name
+        if ($model.Running) { $label += ' (running)' }
+        elseif ($model.Active) { $label += ' (next start)' }
+        $item = New-Object System.Windows.Forms.ToolStripMenuItem($label)
+        $item.Tag = [string]$model.Id
+        $item.Checked = [bool]$model.Running
+        $item.Enabled = (-not $script:Busy) -and (-not $script:PreviewState)
+        $item.Add_Click({
+            param($sender, $eventArgs)
+            if ($script:Busy -or $script:PreviewState) { return }
+            $script:TraySwitchId = [string]$sender.Tag
+            $script:TraySwitchName = ([string]$sender.Text).Replace(' (running)', '').Replace(' (next start)', '')
+            Show-TrayBalloon 'Panda Engine' ('Switching to ' + $script:TraySwitchName + '...') 'Info'
+            Start-ManagerAction 'Start' $script:TraySwitchId
+        })
+        $script:TrayMenu.Items.Add($item) | Out-Null
+        $script:TrayModelItems += $item
+    }
+    if ($script:TrayModelItems.Count -eq 0) {
+        $empty = New-Object System.Windows.Forms.ToolStripMenuItem('No installed models')
+        $empty.Enabled = $false
+        $script:TrayMenu.Items.Add($empty) | Out-Null
+        $script:TrayModelItems += $empty
+    }
+}
+
+function Update-TaskStats($Metrics) {
+    if ($script:IsNinferFeed) {
+        $totals = $Metrics.totals
+        $requestsDone = Get-Numeric $totals.requests
+        $failed = Get-Numeric $totals.failed
+        $output = Get-Numeric $totals.output_tokens
+        $prompt = Get-Numeric $totals.prompt_tokens
+        $promptMs = Get-Numeric $totals.prompt_ms
+        $decodeMs = Get-Numeric $totals.decode_ms
+        $successes = if ($null -ne $requestsDone -and $null -ne $failed) { [Math]::Max(0.0, $requestsDone - $failed) } else { $null }
+        $ttsValue = 'N/A'
+        if ($null -ne $successes -and $successes -gt 0 -and $null -ne $promptMs -and $null -ne $decodeMs) {
+            $ttsValue = '{0:N1}s' -f (($promptMs + $decodeMs) / 1000.0 / $successes)
+        }
+        $tsrValue = 'N/A'
+        if ($null -ne $requestsDone -and $requestsDone -gt 0 -and $null -ne $successes) {
+            $tsrValue = '{0:N1}%' -f (100.0 * $successes / $requestsDone)
+        }
+        $ttftValue = 'N/A'
+        if ($null -ne $requestsDone -and $requestsDone -gt 0 -and $null -ne $promptMs) {
+            $ttftValue = '{0:N2}s' -f (($promptMs / 1000.0) / $requestsDone)
+        }
+        $avgTps = if ($null -ne $output -and $null -ne $decodeMs -and $decodeMs -gt 0) { $output / ($decodeMs / 1000.0) } else { $null }
+        $readPs = if ($null -ne $prompt -and $null -ne $promptMs -and $promptMs -gt 0) { $prompt / ($promptMs / 1000.0) } else { $null }
+        $script:StatTts.Text = $ttsValue
+        $script:StatTsr.Text = $tsrValue
+        $script:StatTtft.Text = $ttftValue
+        $script:StatAvgTps.Text = if ($null -ne $avgTps) { '{0:N1}' -f $avgTps } else { 'N/A' }
+        $script:StatReadPs.Text = if ($null -ne $readPs) { '{0:N0}' -f $readPs } else { 'N/A' }
+        $script:StatTts.ToolTip = 'NInfer estimate: (prompt_seconds_total + tokens_predicted_seconds_total) / (requests_total - requests_failed_total). No per-request log.'
+        $script:StatTsr.ToolTip = 'NInfer: (requests_total - requests_failed_total) / requests_total.'
+        $script:StatTtft.ToolTip = 'NInfer estimate: prompt_seconds_total / requests_total (prefill time per request). Not a true TTFT.'
+        $script:StatAvgTps.ToolTip = 'NInfer: tokens_predicted_total / tokens_predicted_seconds_total.'
+        $script:StatReadPs.ToolTip = 'NInfer: prompt_tokens_total / prompt_seconds_total.'
+        $script:TaskStatsNote.Text = 'NInfer totals only: TTS/TTFT are estimates; no per-request log is exposed.'
+        return
+    }
+    $requests = @($Metrics.requests)
+    $now = Get-Numeric $Metrics.time
+    if ($null -eq $now) { $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() + ([DateTimeOffset]::UtcNow.Millisecond / 1000.0) }
+    $successFinishes = @('stop', 'length')
+    $failureFinishes = @('error', 'timeout', 'nonfinite', 'failed', 'cancel', 'cancelled', 'disconnect', 'aborted')
+    $tasks = @()
+    foreach ($row in $requests) {
+        $duration = Get-Numeric $row.duration_s
+        $completed = Get-Numeric $row.time
+        if ($null -eq $duration -or $null -eq $completed -or $duration -lt 0) { continue }
+        $finish = [string]$row.finish
+        $outcome = $null
+        if ($successFinishes -contains $finish) { $outcome = 'success' }
+        elseif ($failureFinishes -contains $finish) { $outcome = 'failure' }
+        $tasks += [pscustomobject]@{
+            Completed = $completed
+            Duration = $duration
+            Outcome = $outcome
+            PromptMs = Get-Numeric $row.prompt_ms
+        }
+    }
+    $byWindow = @{}
+    foreach ($minutes in @(10, 20, 30)) {
+        $cutoff = $now - ($minutes * 60)
+        $byWindow[$minutes] = @($tasks | Where-Object {
+            $_.Completed -ge $cutoff -and $_.Completed -le $now -and $null -ne $_.Outcome
+        })
+    }
+    $minutes = 30
+    if (@($byWindow[10]).Count -ge 10) { $minutes = 10 }
+    elseif (@($byWindow[20]).Count -ge 10) { $minutes = 20 }
+    $window = @($byWindow[$minutes])
+    $successes = @($window | Where-Object { $_.Outcome -eq 'success' })
+    $ttftSamples = @($window | Where-Object { $null -ne $_.PromptMs -and $_.PromptMs -gt 0 })
+
+    $ttsValue = 'N/A'
+    if ($successes.Count -gt 0) {
+        $ttsValue = '{0:N1}s' -f (($successes | Measure-Object -Property Duration -Average).Average)
+    }
+    $tsrValue = 'N/A'
+    if ($window.Count -gt 0) {
+        $tsrValue = '{0:N1}%' -f (100.0 * $successes.Count / $window.Count)
+    }
+    $ttftValue = 'N/A'
+    if ($ttftSamples.Count -gt 0) {
+        $ttftValue = '{0:N2}s' -f ((($ttftSamples | Measure-Object -Property PromptMs -Average).Average) / 1000.0)
+    }
+
+    $totals = $Metrics.totals
+    $outputTokens = Get-Numeric $totals.output_tokens
+    $decodeMs = Get-Numeric $totals.decode_ms
+    $promptTokens = Get-Numeric $totals.prompt_tokens
+    $reusedTokens = Get-Numeric $totals.reused
+    $promptMs = Get-Numeric $totals.prompt_ms
+    $avgTps = if ($null -ne $outputTokens -and $null -ne $decodeMs -and $decodeMs -gt 0) { $outputTokens / ($decodeMs / 1000.0) } else { $null }
+    $readPs = if ($null -ne $promptTokens -and $null -ne $reusedTokens -and $null -ne $promptMs -and $promptMs -gt 0) {
+        ($promptTokens - $reusedTokens) / ($promptMs / 1000.0)
+    } else { $null }
+
+    $script:StatTts.Text = $ttsValue
+    $script:StatTsr.Text = $tsrValue
+    $script:StatTtft.Text = $ttftValue
+    $script:StatAvgTps.Text = if ($null -ne $avgTps) { '{0:N1}' -f $avgTps } else { 'N/A' }
+    $script:StatReadPs.Text = if ($null -ne $readPs) { '{0:N0}' -f $readPs } else { 'N/A' }
+    $script:StatTts.ToolTip = 'Mean duration of successfully completed requests (finish stop or length) in the selected window.'
+    $script:StatTsr.ToolTip = 'Verified successes divided by requests with a known success or failure outcome in the selected window.'
+    $script:StatTtft.ToolTip = 'Approximation: mean prompt/prefill time (prompt_ms) in the window. Panda does not report a true time-to-first-token.'
+    $script:StatAvgTps.ToolTip = 'Since start: output_tokens / decode_ms. Resets when the backend restarts.'
+    $script:StatReadPs.ToolTip = 'Since start: fresh prompt tokens (prompt_tokens - reused) / prompt_ms. Resets when the backend restarts.'
+
+    if ($script:IsNinferFeed) {
+        $note = 'NInfer has no per-request log; only totals are available.'
+    } elseif ($tasks.Count -eq 0) {
+        $note = 'No request telemetry yet.'
+    } elseif ($window.Count -eq 0) {
+        $note = 'No verified outcomes in the last {0}m window.' -f $minutes
+    } else {
+        $note = '{0}m window: {1} verified ({2} successes). TTFT* is a prompt_ms proxy; t/s and read/s are since start.' -f $minutes, $window.Count, $successes.Count
+        if ($window.Count -lt 10) { $note += ' Low sample count.' }
+    }
+    $script:TaskStatsNote.Text = $note
+}
+
 function Set-UiBusy([bool]$IsBusy) {
     $script:RefreshButton.IsEnabled = -not $IsBusy
     $script:SearchBox.IsEnabled = -not $IsBusy
@@ -1600,6 +1847,7 @@ function Set-UiBusy([bool]$IsBusy) {
     $script:HardwareRefreshButton.IsEnabled = -not $IsBusy
     $canStop = $script:ApiStatus -and $script:ApiStatus.apiRunning -and -not $script:ApiStatus.apiConflict
     $script:StopButton.IsEnabled = (-not $IsBusy) -and [bool]$canStop
+    foreach ($item in @($script:TrayModelItems)) { $item.Enabled = (-not $IsBusy) -and (-not $script:PreviewState) }
 }
 
 function Convert-StatusToRows($Status) {
@@ -1623,30 +1871,21 @@ function Convert-StatusToRows($Status) {
             $statusParts = @($installLabel)
             if ($model.active) { $statusParts += 'Selected for next start' }
             if ($model.running) { $statusParts += 'Running' } elseif ($Status.routeModel -eq $model.id) { $statusParts += 'Route not healthy' } else { $statusParts += 'Not serving' }
-            $actionKind = 'None'
-            $actionLabel = 'Running'
-            $actionEnabled = $false
+            # Every card exposes a single action: Start now. The manager stops the
+            # backend that is currently loaded and serves this model instead, with
+            # no confirmation prompt.
+            $quickStartEnabled = $true
+            $quickStartHint = 'Start now for ' + [string]$model.label
             if (-not $model.installed) {
-                if ($model.canInstall) {
-                    $actionKind = 'Install'
-                    $actionLabel = 'Install model'
-                    $actionEnabled = $true
-                } else {
-                    $actionLabel = 'Files missing'
-                }
-            } elseif (-not $model.active) {
-                $actionKind = 'SetActive'
-                $actionLabel = 'Set active'
-                $actionEnabled = $true
-            } elseif (-not $model.running) {
-                $actionKind = 'Start'
-                $actionLabel = 'Start model'
-                $actionEnabled = -not [bool]$Status.apiConflict
+                $quickStartEnabled = $false
+                $quickStartHint = [string]$model.label + ' is not installed'
+            } elseif ($model.running) {
+                $quickStartEnabled = $false
+                $quickStartHint = [string]$model.label + ' is already running'
+            } elseif ([bool]$Status.apiConflict) {
+                $quickStartEnabled = $false
+                $quickStartHint = 'Another workspace owns the public API port'
             }
-            # An installed model can be started directly even when it is not the
-            # next-start selection; starting it also makes it active on success.
-            $quickStartVisible = [bool]($model.installed -and -not $model.active)
-            $quickStartEnabled = [bool]($quickStartVisible -and (-not [bool]$Status.apiConflict) -and (-not [bool]$script:PreviewState))
             [pscustomobject]@{
                 Id            = [string]$model.id
                 Name          = [string]$model.label
@@ -1662,13 +1901,8 @@ function Convert-StatusToRows($Status) {
                 ActiveLabel   = [string]$activeLabel
                 ServiceLabel  = [string]$serviceLabel
                 StatusSummary = [string]($statusParts -join ' | ')
-                ActionKind    = [string]$actionKind
-                ActionLabel   = [string]$actionLabel
-                ActionEnabled = ([bool]$actionEnabled -and (-not [bool]$script:PreviewState))
-                ActionAccessibleName = [string]($actionLabel + ' for ' + [string]$model.label)
-                QuickStartVisible = $quickStartVisible
-                QuickStartEnabled = $quickStartEnabled
-                QuickStartAccessibleName = [string]('Start now for ' + [string]$model.label)
+                QuickStartEnabled = [bool]($quickStartEnabled -and (-not [bool]$script:PreviewState))
+                QuickStartAccessibleName = [string]$quickStartHint
             }
         }
     )
@@ -1705,45 +1939,17 @@ function Show-ModelDetails($Model) {
 
 function Start-RowModel($Model) {
     if ($script:PreviewState -or $script:Busy -or -not $Model) { return }
+    if (-not $Model.Installed) {
+        Set-ActionMessage ([string]$Model.Name + ' is not installed, so there is nothing to start.')
+        return
+    }
     if ($script:ApiStatus -and $script:ApiStatus.apiConflict) {
         Set-ActionMessage 'Another workspace owns the public API port. Resolve that conflict before starting a model here.'
         return
     }
-    if ($script:ApiStatus -and $script:ApiStatus.backendRunning -and
-        $script:ApiStatus.routeModel -ne $Model.Id -and [string]$script:ApiStatus.routeModel -ne 'gyro-s') {
-        $switchMessage = 'Starting ' + $Model.Name + ' will stop the currently serving backend and change the Panda Engine API route. Continue?'
-        $answer = [Windows.MessageBox]::Show(
-            $switchMessage,
-            'Confirm backend stop and model switch',
-            [Windows.MessageBoxButton]::YesNo,
-            [Windows.MessageBoxImage]::Warning
-        )
-        if ($answer -ne [Windows.MessageBoxResult]::Yes) { return }
-    }
+    # No confirmation: starting a model makes the manager stop the backend that
+    # is currently loaded, then serve this model.
     Start-ManagerAction 'Start' ([string]$Model.Id)
-}
-
-function Invoke-ModelAction($Model) {
-    if ($script:PreviewState) {
-        Set-ActionMessage 'Preview mode is read-only. Close this window to return to the live model library.'
-        return
-    }
-    if ($script:Busy -or -not $Model -or -not $Model.ActionEnabled) { return }
-    switch ([string]$Model.ActionKind) {
-        'Install' {
-            $answer = [Windows.MessageBox]::Show(
-                ('Install ' + $Model.Name + '? This may download model files. Download progress is shown when the file size is available.'),
-                'Install model',
-                [Windows.MessageBoxButton]::YesNo,
-                [Windows.MessageBoxImage]::Question
-            )
-            if ($answer -eq [Windows.MessageBoxResult]::Yes) { Start-ManagerAction 'Install' $Model.Id }
-        }
-        'SetActive' {
-            if ($Model.Installed) { Start-ManagerAction 'SetActive' $Model.Id }
-        }
-        'Start' { Start-RowModel $Model }
-    }
 }
 
 function Apply-ModelFilter {
@@ -1802,11 +2008,10 @@ function Set-ApiUnavailable([string]$Message) {
     $script:ApiDot.Fill = [Windows.Media.Brushes]::DarkOrange
     $script:StopButton.IsEnabled = $false
     foreach ($model in @($script:Models)) {
-        $model.ActionKind = 'None'
-        $model.ActionLabel = 'Status unknown'
-        $model.ActionEnabled = $false
-        $model.QuickStartVisible = $false
         $model.QuickStartEnabled = $false
+        $model.QuickStartAccessibleName = 'Status unknown'
+        $model.Running = $false
+        $model.Active = $false
         $model.StatusSummary = [string]$model.InstallLabel + ' | Status unknown'
     }
     $script:ModelsList.Items.Refresh()
@@ -1820,6 +2025,7 @@ function Set-ApiUnavailable([string]$Message) {
     }
     Update-SettingsModelList ([pscustomobject]@{ activeId = ''; routeModel = ''; gameMode = $false; context = [int]$script:Catalog.ninfer.context })
     Update-MonitorStatus $null
+    Update-TrayMenu
     Set-ActionMessage ('Status unavailable: ' + $Message + ' Use Refresh to retry.')
 }
 
@@ -1863,17 +2069,14 @@ function Update-ApiStatus($Status) {
     $script:Models = Convert-StatusToRows $Status
     if ($script:PreviewState) {
         foreach ($model in @($script:Models)) {
-            $model.ActionKind = 'None'
-            $model.ActionLabel = 'Preview only'
-            $model.ActionEnabled = $false
-            $model.ActionAccessibleName = 'Preview only for ' + $model.Name
-            $model.QuickStartVisible = $false
             $model.QuickStartEnabled = $false
+            $model.QuickStartAccessibleName = 'Preview only for ' + $model.Name
         }
     }
     Apply-ModelFilter
     Update-SettingsModelList $Status
     Update-MonitorStatus $Status
+    Update-TrayMenu
 }
 
 function Get-DemoStatus {
@@ -2084,6 +2287,10 @@ $script:ActionTimer.Add_Tick({
         Remove-Item -LiteralPath $timedOut.OutputPath, $timedOut.ErrorPath -Force -ErrorAction SilentlyContinue
         $script:Busy = $false
         Set-UiBusy $false
+        if ($script:ExitAfterStop) {
+            $script:ExitAfterStop = $false
+            Show-TrayBalloon 'Panda Engine' 'Exit cancelled: stopping the engine timed out. Open the window and check.' 'Error'
+        }
         $timeoutCleanupMessage = if ($timedOut.Action -in @('Start','Stop')) {
             'Only the manager process was stopped; child backend processes were left untouched.'
         } else {
@@ -2107,6 +2314,17 @@ $script:ActionTimer.Add_Tick({
     if ($pending.Action -eq 'Status') {
         if ($result.success) {
             Update-ApiStatus $result
+            if ($script:TraySwitchId) {
+                $target = @($result.models | Where-Object { [string]$_.id -eq $script:TraySwitchId } | Select-Object -First 1)
+                if ($result.backendRunning -and [string]$result.routeModel -eq $script:TraySwitchId) {
+                    $runningName = if ($target) { [string]$target.label } else { $script:TraySwitchName }
+                    Show-TrayBalloon 'Panda Engine' ($runningName + ' is running.') 'Info'
+                } elseif ($target) {
+                    Show-TrayBalloon 'Panda Engine' ([string]$target.label + ' did not become healthy; open the window to check.') 'Warning'
+                }
+                $script:TraySwitchId = ''
+                $script:TraySwitchName = ''
+            }
             if ($script:SettingsActionPending -and $script:AfterStatusMessage) {
                 $script:SettingsSaveMessage.Text = $script:AfterStatusMessage
                 $script:SettingsActionPending = $false
@@ -2129,6 +2347,7 @@ $script:ActionTimer.Add_Tick({
     }
 
     if ($result.requiresGyroStopAuthorization) {
+        Show-TrayBalloon 'Panda Engine' 'Switch paused: stopping Gyro-S needs explicit authorization. Open the window to approve.' 'Warning'
         $authorizationMessage = [string]$result.message + "`r`n`r`nContinue only if you explicitly authorize stopping Gyro-S."
         $answer = [Windows.MessageBox]::Show(
             $authorizationMessage,
@@ -2139,14 +2358,37 @@ $script:ActionTimer.Add_Tick({
         if ($answer -eq [Windows.MessageBoxResult]::Yes) {
             Start-ManagerAction -Action ([string]$pending.Action) -SelectedModelId ([string]$pending.ModelId) -AuthorizeGyroStop $true
         } else {
+            $script:TraySwitchId = ''
+            $script:TraySwitchName = ''
+            if ($script:ExitAfterStop) {
+                $script:ExitAfterStop = $false
+                Show-TrayBalloon 'Panda Engine' 'Exit cancelled: Gyro-S was not stopped, so Panda Engine stays open.' 'Warning'
+            }
             Set-ActionMessage 'Gyro-S was not stopped. No backend switch or stop was performed.'
         }
         return
     }
 
     if (-not $result.success) {
+        if ($script:ExitAfterStop) {
+            $script:ExitAfterStop = $false
+            Show-TrayBalloon 'Panda Engine' ('Exit cancelled: ' + [string]$result.message) 'Error'
+        }
+        if ($script:TraySwitchName) {
+            $failText = [string]$result.message
+            if ($failText.Length -gt 160) { $failText = $failText.Substring(0, 160) }
+            Show-TrayBalloon 'Panda Engine' ('Could not start ' + $script:TraySwitchName + ': ' + $failText) 'Error'
+            $script:TraySwitchId = ''
+            $script:TraySwitchName = ''
+        }
         $script:AfterStatusMessage = [string]$result.message
         Start-ManagerAction 'Status'
+        return
+    }
+    if ($script:ExitAfterStop -and $pending.Action -eq 'Stop') {
+        $script:ExitAfterStop = $false
+        Show-TrayBalloon 'Panda Engine' 'The API and the loaded model are stopped. Closing Panda Engine.' 'Info'
+        Close-PandaWindow
         return
     }
     $script:AfterStatusMessage = [string]$result.message
@@ -2206,10 +2448,9 @@ $script:ModelsList.AddHandler(
     [System.Windows.RoutedEventHandler]{
         param($sender, $eventArgs)
         $button = $eventArgs.OriginalSource
-        if ($button -is [System.Windows.Controls.Button] -and [string]$button.Tag -in @('ModelAction','QuickStart')) {
+        if ($button -is [System.Windows.Controls.Button] -and [string]$button.Tag -eq 'QuickStart') {
             $script:ModelsList.SelectedItem = $button.DataContext
-            if ([string]$button.Tag -eq 'QuickStart') { Start-RowModel $button.DataContext }
-            else { Invoke-ModelAction $button.DataContext }
+            Start-RowModel $button.DataContext
             $eventArgs.Handled = $true
         }
     },
@@ -2230,6 +2471,100 @@ $script:StopButton.Add_Click({
     )
     if ($answer -eq [Windows.MessageBoxResult]::Yes) { Start-ManagerAction 'Stop' }
 })
+function Close-PandaWindow {
+    $script:ExitRequested = $true
+    if ($script:TrayIcon) { $script:TrayIcon.Visible = $false }
+    [void]$script:Window.Close()
+}
+
+function Request-PandaExit {
+    # Exit is a real shutdown: stop the API and every backend Panda Engine owns
+    # before the window goes away, so no model keeps running in the background.
+    if ($script:ExitAfterStop) { return }
+    $engineRunning = $true
+    if ($script:ApiStatus) {
+        $engineRunning = [bool]$script:ApiStatus.apiRunning -or [bool]$script:ApiStatus.backendRunning
+    }
+    if ($script:PreviewState -or -not $engineRunning) {
+        Close-PandaWindow
+        return
+    }
+    if ($script:Busy) {
+        Show-TrayBalloon 'Panda Engine' 'An action is still running. Wait for it to finish, then choose Exit again.' 'Warning'
+        return
+    }
+    $script:ExitAfterStop = $true
+    Set-ActionMessage 'Exit requested: stopping the Panda Engine API and the loaded model...'
+    Start-ManagerAction 'Stop'
+}
+
+$script:TrayMenu = New-Object System.Windows.Forms.ContextMenuStrip
+$openItem = New-Object System.Windows.Forms.ToolStripMenuItem('Open Panda Engine')
+$openItem.Add_Click({
+    param($sender, $eventArgs)
+    $script:Window.Show()
+    $script:Window.Activate()
+})
+$script:TrayMenu.Items.Add($openItem) | Out-Null
+$script:TrayMenu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator)) | Out-Null
+$exitItem = New-Object System.Windows.Forms.ToolStripMenuItem('Exit')
+$exitItem.Add_Click({
+    param($sender, $eventArgs)
+    Request-PandaExit
+})
+$script:TrayMenu.Items.Add($exitItem) | Out-Null
+$script:TrayMenu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator)) | Out-Null
+$modelsHeader = New-Object System.Windows.Forms.ToolStripMenuItem('INSTALLED MODELS')
+$modelsHeader.Enabled = $false
+$script:TrayMenu.Items.Add($modelsHeader) | Out-Null
+$iconPath = Join-Path (Split-Path -Parent $script:PandaDir) 'panda.ico'
+$script:TrayIcon = New-Object System.Windows.Forms.NotifyIcon
+try {
+    if (Test-Path -LiteralPath $iconPath) {
+        $script:TrayIcon.Icon = [System.Drawing.Icon]::new($iconPath)
+    } else {
+        $script:TrayIcon.Icon = [System.Drawing.SystemIcons]::Application
+    }
+} catch {
+    $script:TrayIcon.Icon = [System.Drawing.SystemIcons]::Application
+}
+$script:TrayIcon.Text = 'Panda Engine'
+$script:TrayIcon.ContextMenuStrip = $script:TrayMenu
+$script:TrayIcon.Add_DoubleClick({
+    param($sender, $eventArgs)
+    $script:Window.Show()
+    $script:Window.Activate()
+})
+$script:TrayIcon.Visible = $true
+# The running window answers the second-launch broadcast by showing itself again.
+$script:Window.Add_SourceInitialized({
+    $interop = [System.Windows.Interop.WindowInteropHelper]::new($script:Window)
+    [PandaGuiInstance]::HookShow($interop.Handle, [Action]{
+        $script:Window.Show()
+        $script:Window.Activate()
+    })
+})
+$script:Window.Add_Closing({
+    param($sender, $eventArgs)
+    if (-not $script:ExitRequested) {
+        $eventArgs.Cancel = $true
+        $script:Window.Hide()
+    }
+})
+$script:Window.Add_Closed({
+    param($sender, $eventArgs)
+    if ($script:TrayIcon) {
+        $script:TrayIcon.Visible = $false
+        $script:TrayIcon.Dispose()
+        $script:TrayIcon = $null
+    }
+    if ($script:TrayMenu) {
+        $script:TrayMenu.Dispose()
+        $script:TrayMenu = $null
+    }
+    if ($script:App) { $script:App.Shutdown() }
+})
+
 $script:Window.Add_ContentRendered({
     Update-SearchPlaceholder
     if ($script:PreviewState -eq 'RefreshError') {
@@ -2278,4 +2613,9 @@ $script:Window.Add_ContentRendered({
     else { Start-ManagerAction 'Initialize' }
 })
 
-$null = $script:Window.ShowDialog()
+# Application.Run keeps the message loop alive while the window is hidden in the
+# tray. A ShowDialog window cannot be hidden: WPF closes it, which is why the X
+# button used to end the process instead of minimizing it to the tray.
+$script:App = New-Object System.Windows.Application
+$script:App.ShutdownMode = [System.Windows.ShutdownMode]::OnExplicitShutdown
+$null = $script:App.Run($script:Window)

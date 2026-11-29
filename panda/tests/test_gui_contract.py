@@ -89,6 +89,45 @@ class PandaGuiContractTests(unittest.TestCase):
             }.issubset(names)
         )
 
+    def test_monitor_has_task_and_throughput_stats(self):
+        names = {element.attrib.get(f"{{{XAML_NS['x']}}}Name") for element in self.xaml.iter()}
+        self.assertTrue(
+            {"StatTts", "StatTsr", "StatTtft", "StatAvgTps", "StatReadPs", "TaskStatsNote"}.issubset(names)
+        )
+        self.assertIn("function Update-TaskStats(", self.gui)
+        self.assertIn("Update-TaskStats $metrics", self.gui)
+        self.assertIn("prompt_ms proxy", self.gui)
+
+    def test_tray_hides_on_close_and_can_exit(self):
+        self.assertIn("System.Windows.Forms.NotifyIcon", self.gui)
+        self.assertIn("$script:ExitRequested", self.gui)
+        self.assertIn("$eventArgs.Cancel = $true", self.gui)
+        self.assertIn("$script:Window.Hide()", self.gui)
+        self.assertIn("Update-TrayMenu", self.gui)
+
+    def test_close_hides_to_tray_without_ending_the_message_loop(self):
+        self.assertIn("$script:App = New-Object System.Windows.Application", self.gui)
+        self.assertIn("$script:App.ShutdownMode = [System.Windows.ShutdownMode]::OnExplicitShutdown", self.gui)
+        self.assertIn("$script:App.Run($script:Window)", self.gui)
+        self.assertNotIn("ShowDialog()", self.gui)
+
+    def test_tray_exit_stops_the_engine_before_closing(self):
+        request_block = extract_braced_block(self.gui, "function Request-PandaExit {")
+        self.assertIn("Start-ManagerAction 'Stop'", request_block)
+        self.assertIn("$script:ExitAfterStop = $true", request_block)
+        self.assertIn("Close-PandaWindow", request_block)
+        exit_block = extract_braced_block(self.gui, "$exitItem.Add_Click(")
+        self.assertIn("Request-PandaExit", exit_block)
+        self.assertIn("if ($script:ExitAfterStop -and $pending.Action -eq 'Stop')", self.gui)
+        closed_block = extract_braced_block(self.gui, "function Close-PandaWindow {")
+        self.assertIn("$script:ExitRequested = $true", closed_block)
+        self.assertIn("$script:Window.Close()", closed_block)
+
+    def test_second_launch_restores_the_running_window(self):
+        self.assertIn("[PandaGuiInstance]::TryClaim()", self.gui)
+        self.assertIn("[PandaGuiInstance]::RequestShow()", self.gui)
+        self.assertIn("[PandaGuiInstance]::HookShow(", self.gui)
+
     def test_speed_metric_is_explicitly_unreported_by_default(self):
         speed_metric = next(element for element in self.xaml.iter() if element.attrib.get(f"{{{XAML_NS['x']}}}Name") == "MetricSpeed")
         self.assertEqual(speed_metric.attrib["Text"], "Not reported")
@@ -122,7 +161,7 @@ class PandaGuiContractTests(unittest.TestCase):
         demo_branch = self.gui[demo_start:demo_end]
         for control in ("RefreshButton", "StopButton", "HardwareRefreshButton"):
             self.assertIn(f"$script:{control}.IsEnabled = $false", demo_branch)
-        self.assertIn("ActionEnabled = ([bool]$actionEnabled -and (-not [bool]$script:PreviewState))", self.gui)
+        self.assertIn("QuickStartEnabled = [bool]($quickStartEnabled -and (-not [bool]$script:PreviewState))", self.gui)
 
     def test_context_and_game_mode_setters_are_next_start_preferences_only(self):
         context_block = extract_braced_block(self.manager, "'setcontext' {")
@@ -174,12 +213,15 @@ class PandaGuiContractTests(unittest.TestCase):
         self.assertIn("MiniCPM was not started in standard mode.", start_block)
         self.assertNotIn("starting MiniCPM in normal mode instead", start_block)
 
-    def test_installed_inactive_model_can_be_started_directly(self):
-        self.assertIn('Tag="QuickStart"', self.gui)
-        self.assertIn('function Start-RowModel(', self.gui)
-        self.assertIn("QuickStartVisible = $quickStartVisible", self.gui)
-        self.assertIn("QuickStartEnabled = $quickStartEnabled", self.gui)
-        self.assertIn("@('ModelAction','QuickStart')", self.gui)
+    def test_model_cards_expose_only_a_start_now_button(self):
+        self.assertIn('Content="Start now" Tag="QuickStart"', self.gui)
+        self.assertNotIn('Tag="ModelAction"', self.gui)
+        self.assertNotIn("Set active", self.gui)
+        self.assertIn("function Start-RowModel(", self.gui)
+        start_block = extract_braced_block(self.gui, "function Start-RowModel(")
+        self.assertNotIn("MessageBox", start_block)
+        self.assertIn("Start-ManagerAction 'Start'", start_block)
+        self.assertIn("QuickStartEnabled = [bool]($quickStartEnabled -and (-not [bool]$script:PreviewState))", self.gui)
 
     def test_launcher_routes_extra_flags_to_console(self):
         launcher = (ROOT / "panda" / "panda-launcher.cs").read_text(encoding="utf-8-sig")
