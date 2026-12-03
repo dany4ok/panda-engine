@@ -1,11 +1,11 @@
-{
+﻿{
   "version": 1,
   "managedProviders": ["ninfer", "panda-mini", "panda"],
   "roots": {
     "knownInkling": "C:\\Users\\x1p\\Desktop\\inkling 2 mini",
-    "knownMini": "C:\\Users\\x1p\\Desktop\\panda engine\\runtime\\panda",
-    "knownMiniData": "C:\\Users\\x1p\\Desktop\\panda engine\\models\\panda-data",
-    "knownGyro": "C:\\Users\\x1p\\Desktop\\panda engine\\runtime\\gyro-engine"
+    "knownMini": "runtime\\panda",
+    "knownMiniData": "models\\panda-data",
+    "knownGyro": "runtime\\gyro-engine"
   },
   "ports": {
     "api": 8081,
@@ -53,12 +53,12 @@
         {
           "name": "MiniCPM-V-4_7-35B-A3B-Q4_K_M.gguf",
           "url": "https://huggingface.co/openbmb/MiniCPM-V-4.7-35B-A3B-gguf/resolve/main/MiniCPM-V-4_7-35B-A3B-Q4_K_M.gguf",
-          "target": "panda-data\\models\\minicpmv-Q4_K_M\\MiniCPM-V-4_7-35B-A3B-Q4_K_M.gguf"
+          "target": "models\\panda-data\\models\\minicpmv-Q4_K_M\\MiniCPM-V-4_7-35B-A3B-Q4_K_M.gguf"
         },
         {
           "name": "mmproj-model-f16.gguf",
           "url": "https://huggingface.co/openbmb/MiniCPM-V-4.7-35B-A3B-gguf/resolve/main/mmproj-model-f16.gguf",
-          "target": "panda-data\\models\\minicpmv-Q4_K_M\\mmproj-model-f16.gguf"
+          "target": "models\\panda-data\\models\\minicpmv-Q4_K_M\\mmproj-model-f16.gguf"
         }
       ],
       "serverConfig": "panda-minicpmv-q4_k_m.json",

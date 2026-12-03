@@ -19,6 +19,14 @@ $script:Repo      = Split-Path -Parent $PSScriptRoot
 $script:Catalog   = Join-Path $PSScriptRoot 'catalog.json'
 $script:StatePath = Join-Path $env:LOCALAPPDATA 'panda-engine\state.json'
 $script:cat       = Get-Content -LiteralPath $script:Catalog -Raw -Encoding UTF8 | ConvertFrom-Json
+# The catalog keeps the engine roots relative to this install, so a copy in
+# another folder finds its own runtime, model data and engine.
+foreach ($rootKey in @('knownMini','knownMiniData','knownGyro')) {
+    $rootValue = [string]$script:cat.roots.$rootKey
+    if ($rootValue -and -not [System.IO.Path]::IsPathRooted($rootValue)) {
+        $script:cat.roots.$rootKey = Join-Path $script:Repo $rootValue
+    }
+}
 $script:RoutePath = Join-Path $PSScriptRoot 'state\route.json'
 $script:RouterPidPath = Join-Path $PSScriptRoot 'state\router.pid'
 $script:BackendOwnersPath = Join-Path $PSScriptRoot 'state\backend-owners.json'
@@ -48,8 +56,6 @@ function Get-State {
     if (Test-Path -LiteralPath $script:StatePath) {
         try {
             $s = Get-Content -LiteralPath $script:StatePath -Raw -Encoding UTF8 | ConvertFrom-Json
-            # Gyro is loaded on demand by Panda Engine, not downloaded by this launcher.
-            $s.downloaded = @($s.downloaded | Where-Object { $_ -ne 'gyro-s' })
             # States written before game mode existed have no gameMode key.
             if ($null -eq $s.PSObject.Properties['gameMode']) { Add-Member -InputObject $s -NotePropertyName gameMode -NotePropertyValue $false }
             if ($null -eq $s.PSObject.Properties['context']) { Add-Member -InputObject $s -NotePropertyName context -NotePropertyValue ([int]$script:cat.ninfer.context) }
@@ -127,10 +133,14 @@ function Update-ServerConfigPaths {
             $cfg = $text | ConvertFrom-Json
             if ($cfg.exe -match '^(?<root>[A-Za-z]:\\.*?)\\runtime\\') { $stale = $Matches['root'] }
         } catch {}
-        if (-not $stale -or $stale -eq $script:Repo) { continue }
+        # Only a config that still names the builder's root is touched.
+        if ($stale -eq $script:Repo -or -not $text.Contains($stale)) { continue }
         $updated = $text.Replace($stale.Replace('\', '\\'), $script:Repo.Replace('\', '\\'))
+        $updated = $updated.Replace($stale, $script:Repo)
         if ($updated -ne $text) {
-            $updated = $updated.Replace($stale, $script:Repo)
+            if (-not (Test-Path -LiteralPath ($file.FullName + '.bak'))) {
+                Copy-Item -LiteralPath $file.FullName -Destination ($file.FullName + '.bak') -Force
+            }
             Set-Content -LiteralPath $file.FullName -Value $updated -Encoding UTF8 -NoNewline
             Write-Host ('  Rewrote the install paths in ' + $file.Name)
         }
@@ -160,21 +170,24 @@ function Test-Model($m) {
             return ((Test-NinferEngine) -and ((Test-Path -LiteralPath $art) -or (Test-Path -LiteralPath $alt)))
         }
         'mini' {
+            if (-not (Test-ComponentMarkers 'mini')) { return $false }
             $root = $script:cat.roots.knownMini
             if (-not (Test-Path -LiteralPath (Join-Path $root '.venv\Scripts\python.exe'))) { return $false }
             if (-not (Test-Path -LiteralPath (Join-Path $root $m.serverConfig))) { return $false }
-            $base = Split-Path -Parent $script:cat.roots.knownMiniData
-            foreach ($f in $m.files) { if (-not (Test-Path -LiteralPath (Join-Path $base $f.target))) { return $false } }
+            foreach ($f in $m.files) { if (-not (Test-Path -LiteralPath (Join-Path $script:Repo $f.target))) { return $false } }
             return $true
         }
         'gyro' {
+            if (-not (Test-ComponentMarkers 'gyro')) { return $false }
             $poly = $script:cat.roots.knownMini
             if (-not (Test-Path -LiteralPath (Join-Path $poly $m.serverConfig))) { return $false }
             $cfg = Get-Content -LiteralPath (Join-Path $poly $m.serverConfig) -Raw -Encoding UTF8 | ConvertFrom-Json
             foreach ($p in @($cfg.exe, $cfg.vision.exe, $cfg.vision.mmproj, $cfg.tokenizer)) {
                 if (-not (Test-Path -LiteralPath $p)) { return $false }
             }
-            foreach ($a in $cfg.args) { if ($a -like 'C:*' -and -not (Test-Path -LiteralPath $a)) { return $false } }
+            foreach ($a in $cfg.args) {
+                if ([System.IO.Path]::IsPathRooted([string]$a) -and -not (Test-Path -LiteralPath $a)) { return $false }
+            }
             return $true
         }
     }
@@ -616,28 +629,71 @@ function Get-Components {
 function Test-Component($c) {
     return (Test-Path -LiteralPath (Join-Path (Join-Path $script:Repo ([string]$c.target)) ([string]$c.marker)))
 }
-function Expand-ArchiveFile([string]$Archive, [string]$Destination) {
-    New-Item -ItemType Directory -Force -Path $Destination | Out-Null
-    $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
-    if (Test-Path -LiteralPath $tar) {
-        & $tar -xf $Archive -C $Destination
-        if ($LASTEXITCODE -eq 0) { return $true }
+function Test-ComponentMarkers([string]$Kind) {
+    foreach ($c in @(Get-Components)) {
+        if (@($c.models) -notcontains $Kind) { continue }
+        if (-not (Test-Component $c)) { return $false }
     }
-    try { Expand-Archive -LiteralPath $Archive -DestinationPath $Destination -Force; return $true }
-    catch { Write-Host ('  ERROR: could not extract ' + $Archive + ': ' + $_.Exception.Message); return $false }
+    return $true
+}
+function Expand-ArchiveFile([string]$Archive, [string]$Destination) {
+    $staging = $Destination + '.extracting'
+    Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force -Path $staging | Out-Null
+    $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
+    $ok = $false
+    if (Test-Path -LiteralPath $tar) {
+        & $tar -xf $Archive -C $staging
+        $ok = ($LASTEXITCODE -eq 0)
+    }
+    if (-not $ok) {
+        try { Expand-Archive -LiteralPath $Archive -DestinationPath $staging -Force; $ok = $true }
+        catch { Write-Host ('  ERROR: could not extract ' + $Archive + ': ' + $_.Exception.Message) }
+    }
+    if (-not $ok) {
+        Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue
+        return $false
+    }
+    # Files are placed only once the whole archive is unpacked, so an interrupted
+    # extraction cannot leave a target that the marker alone would accept.
+    New-Item -ItemType Directory -Force -Path $Destination | Out-Null
+    try {
+        foreach ($item in @(Get-ChildItem -LiteralPath $staging -Force)) {
+            $target = Join-Path $Destination $item.Name
+            if (-not (Test-Path -LiteralPath $target)) {
+                Move-Item -LiteralPath $item.FullName -Destination $target -Force
+            } elseif ($item.PSIsContainer) {
+                & robocopy.exe $item.FullName $target /E /NFL /NDL /NJH /NJS /NP | Out-Null
+                if ($LASTEXITCODE -ge 8) { Write-Host ('  ERROR: robocopy failed for ' + $item.Name + ' (exit ' + $LASTEXITCODE + ')') ; return $false }
+            } else {
+                Copy-Item -LiteralPath $item.FullName -Destination $target -Force
+            }
+        }
+    } catch {
+        Write-Host ('  ERROR: could not place the extracted files: ' + $_.Exception.Message)
+        return $false
+    } finally {
+        Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    return $true
 }
 function Ensure-Component($c) {
     if (Test-Component $c) { Write-Host ('  ' + $c.id + ': already installed'); return $true }
     Write-Host ('  ' + $c.id + ': downloading ' + $c.label + ' (' + [Math]::Round([int64]$c.bytes / 1MB, 0) + ' MB)')
     if ($DryRun) { Write-Host '  [dry-run] would download and extract this component'; return $true }
     $tmp = Join-Path $env:TEMP ('panda-component-' + $c.id + '.zip')
-    try { Invoke-Download $c.url $tmp | Out-Null } catch { Write-Host ('  ERROR: ' + $_.Exception.Message); return $false }
-    if ($c.sha256 -and -not (Test-LocalFileHash $tmp $c.sha256)) {
-        Write-Host ('  ERROR: ' + $c.id + ' archive does not match its SHA256; it was not extracted.')
-        return $false
+    try {
+        try { Invoke-Download $c.url $tmp | Out-Null } catch { Write-Host ('  ERROR: ' + $_.Exception.Message); return $false }
+        if ($c.sha256 -and -not (Test-LocalFileHash $tmp $c.sha256)) {
+            Write-Host ('  ERROR: ' + $c.id + ' archive does not match its SHA256; it was not extracted.')
+            return $false
+        }
+        if (-not (Expand-ArchiveFile $tmp (Join-Path $script:Repo ([string]$c.target)))) { return $false }
+    } finally {
+        Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
     }
-    if (-not (Expand-ArchiveFile $tmp (Join-Path $script:Repo ([string]$c.target)))) { return $false }
-    Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+    # The archive carries the server configs with the builder's absolute paths.
+    if (Test-Path -LiteralPath (Join-Path $script:Repo 'runtime\panda\panda-gyro-s.json')) { Update-ServerConfigPaths }
     if (-not (Test-Component $c)) {
         Write-Host ('  ERROR: ' + $c.id + ' extracted, but ' + $c.marker + ' is still missing.')
         return $false

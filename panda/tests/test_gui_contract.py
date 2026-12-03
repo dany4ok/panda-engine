@@ -316,6 +316,50 @@ class PandaInstallContractTests(unittest.TestCase):
                 else:
                     self.fail("unknown model kind " + str(model["kind"]))
 
+    def test_component_marker_is_relative_to_its_target(self):
+        block = extract_braced_block(self.manager, "function Test-Component($c)")
+        self.assertIn('Join-Path $script:Repo ([string]$c.target)', block)
+        self.assertIn('([string]$c.marker)', block)
+
+    def test_catalog_engine_roots_are_repo_relative(self):
+        roots = self.catalog["roots"]
+        for key in ("knownMini", "knownMiniData", "knownGyro"):
+            with self.subTest(root=key):
+                self.assertFalse(roots[key][1:2] == ":", roots[key] + " is absolute")
+        self.assertIn("IsPathRooted", self.manager)
+
+    def test_installed_check_covers_the_components_of_each_kind(self):
+        block = extract_braced_block(self.manager, "function Test-Model($m)")
+        self.assertIn("Test-ComponentMarkers 'mini'", block)
+        self.assertIn("Test-ComponentMarkers 'gyro'", block)
+        markers = extract_braced_block(self.manager, "function Test-ComponentMarkers(")
+        self.assertIn("@($c.models) -notcontains $Kind", markers)
+        self.assertIn("Test-Component $c", markers)
+
+    def test_extraction_never_writes_a_half_target(self):
+        block = extract_braced_block(self.manager, "function Expand-ArchiveFile(")
+        self.assertIn("'.extracting'", block)
+        self.assertLess(block.index("$staging"), block.index("Move-Item"))
+        ensure = extract_braced_block(self.manager, "function Ensure-Component($c)")
+        self.assertIn("finally", ensure)
+        self.assertIn("Remove-Item -LiteralPath $tmp", ensure)
+        self.assertIn("Update-ServerConfigPaths", ensure)
+
+    def test_server_config_rewrite_is_guarded_and_backed_up(self):
+        block = extract_braced_block(self.manager, "function Update-ServerConfigPaths")
+        self.assertIn("$text.Contains($stale)", block)
+        self.assertIn(".bak", block)
+        self.assertNotIn("$stale -notmatch", block)
+
+    def test_model_files_are_checked_where_install_writes_them(self):
+        block = extract_braced_block(self.manager, "function Test-Model($m)")
+        self.assertIn("Join-Path $script:Repo $f.target", block)
+        self.assertNotIn("knownMiniData", block)
+        for model in self.catalog["models"]:
+            for entry in model.get("files", []):
+                with self.subTest(model=model["id"], target=entry["target"]):
+                    self.assertTrue(entry["target"].startswith("models\\"), entry["target"])
+
     def test_install_marks_a_model_only_after_test_model_passes(self):
         install_block = extract_braced_block(self.manager, "'install' {")
         self.assertIn("Ensure-Model $m", install_block)

@@ -66,10 +66,16 @@ Panda Engine API. Use `panda.exe --console` to open the legacy text menu.
   The Gyro-S pack ships without `experts.bin`: the engine reads the experts from the GGUF
   itself, so the install needs neither a 25 GiB conversion nor the tools that produced it.
   The component archives are extracted once and reused; the model data is never part of the
-  repository. On first start the shipped server configs have their install paths rewritten
-  to the folder Panda Engine is running from, so a copy in another directory still starts.
-  A model is marked installed only after `Test-Model` passes, and a failed install lists
-  the files that are still missing.
+  repository. The engine roots in `panda/catalog.json` are relative to this folder, and the
+  shipped server configs have their install paths rewritten to it, so a copy in another
+  directory finds its own runtime and engines.
+  A model is marked installed only after `Test-Model` passes, which also requires the
+  components that model needs; a failed install lists the files that are still missing.
+- **Python requirement.** The downloaded Python environment is a virtual environment whose
+  base interpreter is `C:\Python315` (see `runtime\panda\.venv\pyvenv.cfg`), and the launcher
+  needs a `python.exe` on `PATH` for the API router before any component exists. A machine
+  without CPython 3.15 at that path must either install it or repoint `home` and `executable`
+  in `pyvenv.cfg` at its own interpreter before the models can start.
 - **Model Library:** search or filter the four catalog entries, inspect model/provider
   details, set a model active for the next start, or start an installed model. Status
   distinguishes installed, selected-for-next-start and a backend confirmed healthy by
