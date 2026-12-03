@@ -514,11 +514,11 @@ public static class PandaAppIdentity {
           </Grid>
         </Expander>
         <StackPanel Grid.Row="2" Margin="0,6,0,0">
-          <TextBlock x:Name="GyroHint" Text="Gyro-S is bundled. If its local files are missing, Panda Engine has no catalog download action for it."
+          <TextBlock x:Name="GyroHint" Text="Gyro-S is installed through Install; nothing extra is bundled. If files are missing, press Install to download them."
                      FontSize="10" Foreground="#8B5B14" Background="#FFF6E5" Padding="8,6" TextWrapping="Wrap" Visibility="Collapsed"/>
           <TextBlock x:Name="UnknownRouteHint" Text="The API route cannot be matched to this workspace's catalog. No listed model is marked Running; stop the API from its owning workspace if it is not yours."
                      FontSize="10" Foreground="#8B5B14" Background="#FFF6E5" Padding="8,6" TextWrapping="Wrap" Visibility="Collapsed"/>
-          <TextBlock x:Name="MissingHint" Text="Bundled files are missing. No installer is available for this model."
+          <TextBlock x:Name="MissingHint" Text="Files are missing. Press Install to download them."
                      FontSize="10" Foreground="#8B5B14" Background="#FFF6E5" Padding="8,6" TextWrapping="Wrap" Visibility="Collapsed"/>
         </StackPanel>
       </Grid>
@@ -1902,7 +1902,7 @@ function Convert-StatusToRows($Status) {
                 'gyro'    { 'G' }
                 default   { 'AI' }
             }
-            $installLabel = if ($model.installed) { 'Installed' } elseif ($model.canInstall) { 'Not installed' } else { 'Bundled files missing' }
+            $installLabel = if ($model.installed) { 'Installed' } elseif ($model.canInstall) { 'Not installed' } else { 'Not installed' }
             $activeLabel = if ($model.active) { 'Selected' } else { 'Not selected' }
             $serviceLabel = if ($model.running) { 'Running' } elseif ($Status.routeModel -eq $model.id) { 'Route not healthy' } else { 'Not serving' }
             $statusParts = @($installLabel)
@@ -1952,7 +1952,7 @@ function Convert-StatusToRows($Status) {
                 InstallButtonContent = if (-not $model.installed -and $model.canInstall) { 'Install' } else { 'Start now' }
                 InstallButtonEnabled = (-not $model.installed) -and $model.canInstall
                 InstallButtonToolTip = if (-not $model.installed -and $model.canInstall) { 'Install ' + [string]$model.label } else { $quickStartHint }
-                # Butonul e activ dacă modelul poate fi instalat sau pornit
+                # Button active when the model can be installed or started
                 ButtonEnabled = ($installEnabled -or $quickStartEnabled) -and (-not [bool]$script:PreviewState)
                 QuickStartEnabled = [bool]($quickStartEnabled -and (-not [bool]$script:PreviewState))
                 QuickStartAccessibleName = [string]$quickStartHint
@@ -1984,7 +1984,7 @@ function Show-ModelDetails($Model) {
     $script:ActiveValue.Text = if ($script:StatusUnavailable) { 'Status unknown' } elseif ($Model.Active) { 'Selected for the next start' } else { 'Not selected' }
     $script:ServiceValue.Text = if ($script:StatusUnavailable) { 'Status unknown; API check failed' } elseif ($Model.Running) { 'Running; healthy upstream confirmed' } elseif ($Model.ServiceLabel -eq 'Route not healthy') { 'Route exists, but the backend is not healthy' } else { 'Not currently serving' }
     $script:ProviderValue.Text = if ($Model.Provider) { $Model.Provider } else { 'Not specified in catalog' }
-    $script:FilesValue.Text = if ($Model.Files.Count -gt 0) { $Model.Files -join "`r`n" } else { 'Bundled Panda Engine runtime' }
+    $script:FilesValue.Text = if ($Model.Files.Count -gt 0) { $Model.Files -join "`r`n" } else { 'Files are installed with the components' }
     $script:DetailsExpander.IsEnabled = $true
     $script:GyroHint.Visibility = if ($Model.Runtime -eq 'Gyro-S' -and -not $Model.Installed) { 'Visible' } else { 'Collapsed' }
     $script:MissingHint.Visibility = if (-not $Model.Installed -and -not $Model.CanInstall) { 'Visible' } else { 'Collapsed' }
@@ -2148,7 +2148,7 @@ function Get-DemoStatus {
                 installed = $true
                 active = ([string]$model.id -eq 'minicpm-q4km')
                 running = $false
-                canInstall = ($model.kind -ne 'gyro')
+                canInstall = $true
             }
         }
     )

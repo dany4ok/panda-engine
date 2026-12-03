@@ -5,7 +5,7 @@ its runtimes and its model data; clients always talk to `http://127.0.0.1:8081/v
 Panda Engine routes each request to the active backend. It is no longer a shortcut that opens
 another product's launcher.
 
-## Layout — everything in one folder
+## Layout - everything in one folder
 
 ```
 panda engine\
@@ -22,11 +22,12 @@ panda engine\
 ```
 
 Junctions are left at the old locations (`inkling 2 mini\ninfer`, `Panda Engine`,
-`Panda Engine-data`) so older launchers keep working — Panda Engine itself no longer depends on
-them. **Gyro-S was copied into Panda Engine without modifying the original**: model, pack, MTP and
-engine binaries live in `models\gyro-s*`, `models\gyro-s-pack`, `models\gyro-s-mtp` and
-`runtime\gyro-engine`. Panda Engine starts that engine itself with `panda-gyro-s.json` — no
-`panda-desktop.exe`, no loader, no external program.
+`Panda Engine-data`) so older launchers keep working - Panda Engine itself no longer depends on
+them. **Gyro-S is not a separate program**: the engine, the pack and the MTP head are
+components of this release and model data is downloaded through Install; `models\gyro-s*`,
+`models\gyro-s-pack`, `models\gyro-s-mtp` and `runtime\gyro-engine` are populated by it.
+Panda Engine starts that engine itself with `panda-gyro-s.json`; there is no
+`panda-desktop.exe`, no separate loader, and no extra program to install.
 
 ## One API, internal backends
 
@@ -37,7 +38,7 @@ responses) to the active backend on an internal port:
 |---|---|---|
 | NInfer | 8181 | all Inkling 2 Mini variants |
 | Panda Engine (MiniCPM runtime) | 8182 | MiniCPM-V 4.7 35B A3B |
-| Gyro engine (bundled) | 8183 | Gyro Gyro S — model + pack + engine in Panda Engine |
+| Gyro engine (bundled) | 8183 | Gyro Gyro S - model + pack + engine in Panda Engine |
 
 The catalog currently contains two Inkling variants, MiniCPM and Gyro-S. `panda.exe`
 opens the desktop Model Library; `panda.exe --console` opens the legacy text menu.
@@ -69,6 +70,13 @@ Panda Engine API. Use `panda.exe --console` to open the legacy text menu.
   repository. The engine roots in `panda/catalog.json` are relative to this folder, and the
   shipped server configs have their install paths rewritten to it, so a copy in another
   directory finds its own runtime and engines.
+  The `knownInkling` root is the exception: it points at an optional, separately installed
+  Inkling 2 Mini app to reuse; a fresh copy simply does not use it. Model data downloaded
+  for a model goes into this repository's `models\`, not there.
+  **Inkling is the one model whose engine is not in this release**: its engine comes from
+  the NInfer release (`ninfer.releasesApi`, `iamwavecut/ninfer-all`) and unpacking needs
+  7-Zip at `C:\Program Files\7-Zip\7z.exe`. Its GGUF model file is still downloaded by
+  Install, and it is marked installed only after `Test-Model` passes.
   A model is marked installed only after `Test-Model` passes, which also requires the
   components that model needs; a failed install lists the files that are still missing.
 - **Python requirement.** The downloaded Python environment is a virtual environment whose
@@ -95,8 +103,8 @@ Panda Engine API. Use `panda.exe --console` to open the legacy text menu.
   The CLI installed on this machine is OpenCode **V1**, while the live config is V2
   (OpenChamber); `O` therefore also writes a V1-compatible view with an isolated data
   directory under `panda\state\opencode-v1*` and launches the CLI with `XDG_CONFIG_HOME`
-  / `XDG_DATA_HOME` pointed there. That is what makes all Panda Engine models — including
-  `panda/gyro-gyro-s` — appear in the CLI's model picker. If another tool removed a Panda
+  / `XDG_DATA_HOME` pointed there. That is what makes all Panda Engine models - including
+  `panda/gyro-gyro-s` - appear in the CLI's model picker. If another tool removed a Panda
   model definition from the live config, `O` restores it from the bundled `config/opencode.json`
   before syncing, so the selected ID is never dangling.
 - `-AutoStart` skips the menu and starts the active model; `-ResetState` replays
@@ -130,7 +138,7 @@ The setting persists in launcher state. The guard is stopped before any other mo
 starts, so it cannot resurrect a backend under the API. Turning it off stops the guard
 and its server; press `S` to start MiniCPM normally. The guard's fast config is
 `panda-minicpmv-q4_k_m-review.json` (64K context, 1024 MiB conversation cache) rather
-than the 131072/`auto` config — the VRAM thresholds depend on that headroom. Logs:
+than the 131072/`auto` config - the VRAM thresholds depend on that headroom. Logs:
 `logs\panda-router.log` and `runtime\panda\panda-adaptive-guard.log`.
 
 ## Settings preserved
@@ -152,11 +160,11 @@ are present there; they use port 8081, which is the Model Library API.
 
 ## Files
 
-- `panda/gui.ps1` — default desktop Model Library UI.
-- `panda/panda.ps1` — console menu, download/state logic, process orchestration and GUI actions.
-- `panda/core/router.py` — unified API and streaming proxy.
-- `panda/catalog.json` — models, runtime roots, ports, game-mode files.
-- `panda/settings/` — snapshot of `panda-minicpmv-q4_k_m.json`.
-- `runtime/panda/panda-gyro-s.json` — Gyro-S config pointing only inside Panda Engine.
-- `panda.exe` — the double-click entry point, with `panda.ico` (old launchers are in `panda\legacy\`); `START.bat` forwards to it.
-- Rebuild — `powershell -NoProfile -ExecutionPolicy Bypass -File panda\build-launcher.ps1` recompiles `panda.exe` from `panda\panda-launcher.cs` with `panda.ico` embedded (the default output is the tracked `panda.exe`, so it overwrites it; pass `-Out <path>` to build elsewhere). `python panda\make_panda_icon.py` regenerates `panda.ico` and `panda.png`.
+- `panda/gui.ps1` - default desktop Model Library UI.
+- `panda/panda.ps1` - console menu, download/state logic, process orchestration and GUI actions.
+- `panda/core/router.py` - unified API and streaming proxy.
+- `panda/catalog.json` - models, runtime roots, ports, game-mode files.
+- `panda/settings/` - snapshot of `panda-minicpmv-q4_k_m.json`.
+- `runtime/panda/panda-gyro-s.json` - Gyro-S config pointing only inside Panda Engine.
+- `panda.exe` - the double-click entry point, with `panda.ico` (old launchers are in `panda\legacy\`); `START.bat` forwards to it.
+- Rebuild - `powershell -NoProfile -ExecutionPolicy Bypass -File panda\build-launcher.ps1` recompiles `panda.exe` from `panda\panda-launcher.cs` with `panda.ico` embedded (the default output is the tracked `panda.exe`, so it overwrites it; pass `-Out <path>` to build elsewhere). `python panda\make_panda_icon.py` regenerates `panda.ico` and `panda.png`.

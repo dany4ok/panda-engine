@@ -321,7 +321,7 @@ class PandaInstallContractTests(unittest.TestCase):
         self.assertIn('Join-Path $script:Repo ([string]$c.target)', block)
         self.assertIn('([string]$c.marker)', block)
 
-    def test_catalog_engine_roots_are_repo_relative(self):
+    def test_repo_rooted_catalog_entries_are_repo_relative(self):
         roots = self.catalog["roots"]
         for key in ("knownMini", "knownMiniData", "knownGyro"):
             with self.subTest(root=key):

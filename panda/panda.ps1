@@ -133,9 +133,11 @@ function Update-ServerConfigPaths {
             $cfg = $text | ConvertFrom-Json
             if ($cfg.exe -match '^(?<root>[A-Za-z]:\\.*?)\\runtime\\') { $stale = $Matches['root'] }
         } catch {}
-        # Only a config that still names the builder's root is touched.
-        if ($stale -eq $script:Repo -or -not $text.Contains($stale)) { continue }
-        $updated = $text.Replace($stale.Replace('\', '\\'), $script:Repo.Replace('\', '\\'))
+        # Only a config that still names the builder's root is touched. Shipped
+        # configs are JSON, where the root appears backslash-escaped ("C:\\...").
+        $staleJson = $stale.Replace('\', '\\')
+        if ($stale -eq $script:Repo -or -not ($text.Contains($stale) -or $text.Contains($staleJson))) { continue }
+        $updated = $text.Replace($staleJson, $script:Repo.Replace('\', '\\'))
         $updated = $updated.Replace($stale, $script:Repo)
         if ($updated -ne $text) {
             if (-not (Test-Path -LiteralPath ($file.FullName + '.bak'))) {
@@ -173,8 +175,15 @@ function Test-Model($m) {
             if (-not (Test-ComponentMarkers 'mini')) { return $false }
             $root = $script:cat.roots.knownMini
             if (-not (Test-Path -LiteralPath (Join-Path $root '.venv\Scripts\python.exe'))) { return $false }
-            if (-not (Test-Path -LiteralPath (Join-Path $root $m.serverConfig))) { return $false }
+            $cfgPath = Join-Path $root $m.serverConfig
+            if (-not (Test-Path -LiteralPath $cfgPath)) { return $false }
             foreach ($f in $m.files) { if (-not (Test-Path -LiteralPath (Join-Path $script:Repo $f.target))) { return $false } }
+            # The server reads these absolute paths; they must point at files that exist.
+            try { $cfg = Get-Content -LiteralPath $cfgPath -Raw -Encoding UTF8 | ConvertFrom-Json } catch { return $false }
+            foreach ($p in @($cfg.exe, $cfg.tokenizer, $cfg.vision.exe, $cfg.vision.mmproj, $cfg.vision.model)) {
+                if (-not $p) { continue }
+                if ([System.IO.Path]::IsPathRooted([string]$p) -and -not (Test-Path -LiteralPath $p)) { return $false }
+            }
             return $true
         }
         'gyro' {
@@ -654,8 +663,9 @@ function Expand-ArchiveFile([string]$Archive, [string]$Destination) {
         Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue
         return $false
     }
-    # Files are placed only once the whole archive is unpacked, so an interrupted
-    # extraction cannot leave a target that the marker alone would accept.
+    # Nothing is placed until the whole archive is unpacked; a corrupt archive
+    # cannot leave a partial target. A failure while placing the files returns
+    # false and can leave part of the target, which the marker check rejects.
     New-Item -ItemType Directory -Force -Path $Destination | Out-Null
     try {
         foreach ($item in @(Get-ChildItem -LiteralPath $staging -Force)) {
