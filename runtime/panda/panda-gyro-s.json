@@ -28,9 +28,9 @@
     "32768",
     "--vision",
     "--vram-reserve-mib",
-    "1536",
+    "1728",
     "--ram-keep-gib",
-    "2"
+    "0"
   ],
   "cwd": "C:\\Users\\x1p\\Desktop\\panda engine\\runtime\\gyro-engine",
   "tokenizer": "C:\\Users\\x1p\\Desktop\\panda engine\\models\\gyro-s-pack\\tokenizer",
