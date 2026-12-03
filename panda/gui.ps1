@@ -578,10 +578,10 @@ public static class PandaAppIdentity {
                     <StackPanel Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right">
                       <TextBlock Text="{Binding Runtime}" FontSize="10" Foreground="#69768A"
                                  HorizontalAlignment="Center" Margin="0,0,0,5"/>
-                      <Button Content="Start now" Tag="QuickStart" Style="{StaticResource ModelActionButton}"
-                              Height="34" IsEnabled="{Binding QuickStartEnabled}"
-                              ToolTip="{Binding QuickStartAccessibleName}"
-                              AutomationProperties.Name="{Binding QuickStartAccessibleName}"/>
+                      <Button Content="{Binding InstallButtonContent}" Tag="QuickStart" Style="{StaticResource ModelActionButton}"
+                              Height="34" IsEnabled="{Binding ButtonEnabled}"
+                              ToolTip="{Binding InstallButtonToolTip}"
+                              AutomationProperties.Name="{Binding InstallButtonToolTip}"/>
                     </StackPanel>
                   </Grid>
                 </Border>
@@ -1914,14 +1914,23 @@ function Convert-StatusToRows($Status) {
             $quickStartEnabled = $true
             $quickStartHint = 'Start now for ' + [string]$model.label
             if (-not $model.installed) {
-                $quickStartEnabled = $false
-                $quickStartHint = [string]$model.label + ' is not installed'
+                if ($model.canInstall) {
+                    $quickStartEnabled = $false
+                    $installEnabled = $true
+                    $installHint = 'Install ' + [string]$model.label
+                } else {
+                    $quickStartEnabled = $false
+                    $installEnabled = $false
+                    $installHint = [string]$model.label + ' is not installed'
+                }
             } elseif ($model.running) {
                 $quickStartEnabled = $false
-                $quickStartHint = [string]$model.label + ' is already running'
+                $installEnabled = $false
+                $installHint = [string]$model.label + ' is already running'
             } elseif ([bool]$Status.apiConflict) {
                 $quickStartEnabled = $false
-                $quickStartHint = 'Another workspace owns the public API port'
+                $installEnabled = $false
+                $installHint = 'Another workspace owns the public API port'
             }
             [pscustomobject]@{
                 Id            = [string]$model.id
@@ -1938,6 +1947,13 @@ function Convert-StatusToRows($Status) {
                 ActiveLabel   = [string]$activeLabel
                 ServiceLabel  = [string]$serviceLabel
                 StatusSummary = [string]($statusParts -join ' | ')
+                InstallEnabled = [bool]$installEnabled
+                InstallAccessibleName = [string]$installHint
+                InstallButtonContent = if (-not $model.installed -and $model.canInstall) { 'Install' } else { 'Start now' }
+                InstallButtonEnabled = (-not $model.installed) -and $model.canInstall
+                InstallButtonToolTip = if (-not $model.installed -and $model.canInstall) { 'Install ' + [string]$model.label } else { $quickStartHint }
+                # Butonul e activ dacă modelul poate fi instalat sau pornit
+                ButtonEnabled = ($installEnabled -or $quickStartEnabled) -and (-not [bool]$script:PreviewState)
                 QuickStartEnabled = [bool]($quickStartEnabled -and (-not [bool]$script:PreviewState))
                 QuickStartAccessibleName = [string]$quickStartHint
             }
@@ -2487,9 +2503,16 @@ $script:ModelsList.AddHandler(
     [System.Windows.RoutedEventHandler]{
         param($sender, $eventArgs)
         $button = $eventArgs.OriginalSource
-        if ($button -is [System.Windows.Controls.Button] -and [string]$button.Tag -eq 'QuickStart') {
-            $script:ModelsList.SelectedItem = $button.DataContext
-            Start-RowModel $button.DataContext
+        if ($button -is [System.Windows.Controls.Button]) {
+            $ctx = $button.DataContext
+            if ($ctx -and $ctx.InstallButtonEnabled) {
+                # Install action
+                Start-ManagerAction 'Install' $ctx.Id
+            } elseif ($ctx -and $ctx.QuickStartEnabled) {
+                # Start action
+                $script:ModelsList.SelectedItem = $ctx
+                Start-RowModel $ctx
+            }
             $eventArgs.Handled = $true
         }
     },
