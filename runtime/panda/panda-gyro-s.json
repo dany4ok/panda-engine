@@ -30,7 +30,7 @@
     "--vram-reserve-mib",
     "1536",
     "--ram-keep-gib",
-    "4"
+    "2"
   ],
   "cwd": "C:\\Users\\x1p\\Desktop\\panda engine\\runtime\\gyro-engine",
   "tokenizer": "C:\\Users\\x1p\\Desktop\\panda engine\\models\\gyro-s-pack\\tokenizer",
