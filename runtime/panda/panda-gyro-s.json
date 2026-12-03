@@ -28,7 +28,7 @@
     "32768",
     "--vision",
     "--vram-reserve-mib",
-    "512",
+    "1536",
     "--ram-keep-gib",
     "4"
   ],
