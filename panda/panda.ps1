@@ -1944,7 +1944,20 @@ function Invoke-GuiAction([string]$Action, [string]$SelectedModelId, [int]$Conte
             'install' {
                 $m = Find-Model $SelectedModelId
                 if (-not $m) { return [pscustomobject]@{ success = $false; message = 'Model is not in the Panda Engine catalog.' } }
-                if ($m.kind -eq 'gyro') { return [pscustomobject]@{ success = $false; message = 'Gyro-S files are bundled; no download action is available.' } }
+                if ($m.kind -eq 'gyro') {
+                    # Gyro-S is bundled; just mark it installed (files already on disk)
+                    $mutex = Enter-BackendLifecycleLock
+                    if (-not $mutex) { return [pscustomobject]@{ success = $false; message = 'Files were installed, but state could not be saved because another action is in progress. Refresh status.' } }
+                    try {
+                        $s = Get-State
+                        $tmp = @($s.downloaded) + @($m.id)
+                        $s.downloaded = @($tmp | Select-Object -Unique)
+                        Save-State $s
+                    } finally {
+                        Exit-BackendLifecycleLock $mutex
+                    }
+                    return [pscustomobject]@{ success = $true; message = ($m.label + ' is installed. It was not started.') }
+                }
                 $ok = Ensure-Model $m
                 if ($ok) {
                     $mutex = Enter-BackendLifecycleLock
