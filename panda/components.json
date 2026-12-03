@@ -43,14 +43,24 @@
       "marker": "expert-profile.txt"
     },
     {
-      "id": "gyro-support",
-      "label": "Gyro-S expert profile and rotation table",
+      "id": "gyro-pack",
+      "label": "Gyro-S pack (index, dense weights, tokenizer, expert profile)",
       "models": ["gyro"],
-      "url": "https://github.com/dany4ok/panda-engine/releases/download/v0.4.4/panda-gyro-support-v0.4.4.zip",
-      "bytes": 120243,
-      "sha256": "54c131cf61121a8d02eb742297ad089f02fcd61ba6f33233f2fdd5dd725cd183",
+      "url": "https://github.com/dany4ok/panda-engine/releases/download/v0.4.4/panda-gyro-pack-v0.4.4.zip",
+      "bytes": 1201504170,
+      "sha256": "ab46d4269f8ce90af71c880b22cae19464445ec658ee45150a4baf70377b0851",
       "target": "models\\gyro-s-pack",
-      "marker": "expert-profile.bin"
+      "marker": "index.txt"
+    },
+    {
+      "id": "gyro-mtp",
+      "label": "Gyro-S MTP draft head",
+      "models": ["gyro"],
+      "url": "https://github.com/dany4ok/panda-engine/releases/download/v0.4.4/panda-gyro-mtp-v0.4.4.zip",
+      "bytes": 676243899,
+      "sha256": "6c3d617a920af6342375514036d11a18caf0dd943e4e038055732f7f18100bb8",
+      "target": "models\\gyro-s-mtp",
+      "marker": "experts.bin"
     }
   ]
 }

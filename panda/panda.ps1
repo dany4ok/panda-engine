@@ -114,6 +114,28 @@ function Find-Exe($dir, $name) {
     if (-not $dir -or -not (Test-Path -LiteralPath $dir)) { return $null }
     return (Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $name -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName)
 }
+function Update-ServerConfigPaths {
+    # The shipped server configs carry absolute paths from the machine that built
+    # the release archive. Rewrite them to this install root so a copy in another
+    # folder still starts.
+    $dir = Join-Path $script:Repo 'runtime\panda'
+    if (-not (Test-Path -LiteralPath $dir)) { return }
+    foreach ($file in @(Get-ChildItem -LiteralPath $dir -Filter 'panda-*.json' -File -ErrorAction SilentlyContinue)) {
+        $text = Get-Content -LiteralPath $file.FullName -Raw -Encoding UTF8
+        $stale = 'C:\Users\x1p\Desktop\panda engine'
+        try {
+            $cfg = $text | ConvertFrom-Json
+            if ($cfg.exe -match '^(?<root>[A-Za-z]:\\.*?)\\runtime\\') { $stale = $Matches['root'] }
+        } catch {}
+        if (-not $stale -or $stale -eq $script:Repo) { continue }
+        $updated = $text.Replace($stale.Replace('\', '\\'), $script:Repo.Replace('\', '\\'))
+        if ($updated -ne $text) {
+            $updated = $updated.Replace($stale, $script:Repo)
+            Set-Content -LiteralPath $file.FullName -Value $updated -Encoding UTF8 -NoNewline
+            Write-Host ('  Rewrote the install paths in ' + $file.Name)
+        }
+    }
+}
 function Ensure-Links {
     foreach ($name in @('ninfer','models')) {
         $link = Join-Path $script:Repo $name
@@ -123,6 +145,7 @@ function Ensure-Links {
             Write-Host ("  Linked existing " + $name + " folder from the current Inkling install.")
         }
     }
+    Update-ServerConfigPaths
 }
 function Test-NinferEngine {
     if (Find-Exe $script:Repo $script:cat.ninfer.exe) { return $true }
@@ -591,7 +614,7 @@ function Get-Components {
     catch { Write-Host ('  WARNING: components.json could not be read: ' + $_.Exception.Message); return @() }
 }
 function Test-Component($c) {
-    return (Test-Path -LiteralPath (Join-Path $script:Repo ([string]$c.marker)))
+    return (Test-Path -LiteralPath (Join-Path (Join-Path $script:Repo ([string]$c.target)) ([string]$c.marker)))
 }
 function Expand-ArchiveFile([string]$Archive, [string]$Destination) {
     New-Item -ItemType Directory -Force -Path $Destination | Out-Null
@@ -629,11 +652,6 @@ function Ensure-Components([string]$Kind) {
     }
     return $true
 }
-function Get-PandaPython {
-    $py = Join-Path $script:Repo 'runtime\panda\.venv\Scripts\python.exe'
-    if (Test-Path -LiteralPath $py) { return $py }
-    return $null
-}
 function Test-GyroPack($m) {
     $pack = Join-Path $script:Repo ([string]$m.build.pack)
     foreach ($rel in @('index.txt', 'native_experts.txt', 'tokenizer\vocab.json', 'expert-profile.bin')) {
@@ -641,35 +659,12 @@ function Test-GyroPack($m) {
     }
     return $true
 }
-function Build-GyroPack($m) {
-    if (Test-GyroPack $m) { Write-Host '  gyro pack: already built'; return $true }
-    $py = Get-PandaPython
-    if (-not $py) { Write-Host '  ERROR: Panda runtime Python is missing; the gyro pack cannot be built.'; return $false }
-    $tool = Join-Path $script:Repo 'runtime\panda\tools\iq_pack.py'
-    Write-Host '  gyro pack: indexing the GGUF (the experts stay in the GGUF, so no 25 GiB experts.bin)'
-    & $py $tool --gguf (Join-Path $script:Repo ([string]$m.build.gguf)) --out (Join-Path $script:Repo ([string]$m.build.pack)) --compat-bf16
-    if ($LASTEXITCODE -ne 0) { Write-Host ('  ERROR: iq_pack.py failed (exit ' + $LASTEXITCODE + ')'); return $false }
-    return (Test-GyroPack $m)
-}
 function Test-GyroMtp($m) {
     $mtp = Join-Path $script:Repo ([string]$m.build.mtp)
     foreach ($rel in @('dense.bin', 'experts.bin')) {
         if (-not (Test-Path -LiteralPath (Join-Path $mtp $rel))) { return $false }
     }
     return $true
-}
-function Build-GyroMtp($m) {
-    if (Test-GyroMtp $m) { Write-Host '  gyro mtp: already built'; return $true }
-    $py = Get-PandaPython
-    if (-not $py) { Write-Host '  ERROR: Panda runtime Python is missing; the gyro MTP head cannot be built.'; return $false }
-    $src = Join-Path $env:TEMP 'panda-gyro-mtp-src'
-    Write-Host '  gyro mtp: fetching the MTP tensors from the pinned checkpoint'
-    & $py (Join-Path $script:Repo 'runtime\panda\tools\mtp_fetch.py') fetch --out $src
-    if ($LASTEXITCODE -ne 0) { Write-Host ('  ERROR: mtp_fetch.py failed (exit ' + $LASTEXITCODE + ')'); return $false }
-    Write-Host '  gyro mtp: packing'
-    & $py (Join-Path $script:Repo 'runtime\panda\tools\mtp_pack.py') --src $src --experts q2_0 --out (Join-Path $script:Repo ([string]$m.build.mtp))
-    if ($LASTEXITCODE -ne 0) { Write-Host ('  ERROR: mtp_pack.py failed (exit ' + $LASTEXITCODE + ')'); return $false }
-    return (Test-GyroMtp $m)
 }
 function Get-MissingModelFiles($m) {
     $missing = @()
@@ -703,8 +698,6 @@ function Ensure-Model($m) {
                 try { Invoke-Download $f.url (Join-Path $script:Repo $f.target) | Out-Null }
                 catch { Write-Host ("  ERROR: " + $_.Exception.Message); return $false }
             }
-            if (-not (Build-GyroPack $m)) { return $false }
-            if (-not (Build-GyroMtp $m)) { return $false }
         }
     }
     if (-not (Test-Model $m)) {

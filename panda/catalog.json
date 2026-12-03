@@ -84,7 +84,6 @@
         }
       ],
       "build": {
-        "gguf": "models\\gyro-s\\Qwen3.8-Flash-Next-Gyro-S-TQ1_0.gguf",
         "pack": "models\\gyro-s-pack",
         "mtp": "models\\gyro-s-mtp"
       }

@@ -61,12 +61,15 @@ Panda Engine API. Use `panda.exe --console` to open the legacy text menu.
 - **What Install fetches.** The repository holds only code and small configs. Install first
   brings the components that model needs from the release assets declared in
   `panda/components.json` (the Panda runtime, its Python environment, the Gyro-S engine,
-  the MiniCPM pack, the Gyro-S support files), verifying each archive against its SHA-256.
-  Then it downloads the model files from the URLs in `panda/catalog.json` and, for Gyro-S,
-  builds the pack and the MTP head with `runtime/panda/tools/iq_pack.py`, `mtp_fetch.py` and
-  `mtp_pack.py`. The component archives are extracted once and reused; the model data is
-  never part of the repository. A model is marked installed only after `Test-Model` passes,
-  and a failed install lists the files that are still missing.
+  the Gyro-S pack and MTP head, the MiniCPM pack), verifying each archive against its
+  SHA-256. Then it downloads the model files from the URLs in `panda/catalog.json`.
+  The Gyro-S pack ships without `experts.bin`: the engine reads the experts from the GGUF
+  itself, so the install needs neither a 25 GiB conversion nor the tools that produced it.
+  The component archives are extracted once and reused; the model data is never part of the
+  repository. On first start the shipped server configs have their install paths rewritten
+  to the folder Panda Engine is running from, so a copy in another directory still starts.
+  A model is marked installed only after `Test-Model` passes, and a failed install lists
+  the files that are still missing.
 - **Model Library:** search or filter the four catalog entries, inspect model/provider
   details, set a model active for the next start, or start an installed model. Status
   distinguishes installed, selected-for-next-start and a backend confirmed healthy by

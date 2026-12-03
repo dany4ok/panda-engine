@@ -322,13 +322,16 @@ class PandaInstallContractTests(unittest.TestCase):
         self.assertLess(install_block.index("Ensure-Model $m"), install_block.index("Save-State"))
         self.assertNotIn("is bundled", install_block)
 
-    def test_ensure_model_builds_gyro_and_rechecks_before_success(self):
+    def test_ensure_model_rechecks_before_success_and_gyro_data_is_packaged(self):
         ensure_block = extract_braced_block(self.manager, "function Ensure-Model($m)")
         self.assertIn("Ensure-Components", ensure_block)
-        self.assertIn("Build-GyroPack $m", ensure_block)
-        self.assertIn("Build-GyroMtp $m", ensure_block)
-        self.assertGreater(ensure_block.index("if (-not (Test-Model $m))"), ensure_block.index("Build-GyroMtp $m"))
+        self.assertIn("if (-not (Test-Model $m))", ensure_block)
         self.assertIn("NOT marked installed", ensure_block)
+        gyro = next(m for m in self.catalog["models"] if m["id"] == "gyro-s")
+        targets = {c["target"] for c in self.components["components"]}
+        self.assertIn(gyro["build"]["pack"], targets)
+        self.assertIn(gyro["build"]["mtp"], targets)
+        self.assertTrue(gyro.get("files"), "gyro still downloads its GGUF and mmproj")
 
 
 if __name__ == "__main__":
