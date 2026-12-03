@@ -247,8 +247,9 @@ class PandaGuiContractTests(unittest.TestCase):
         self.assertIn("MiniCPM was not started in standard mode.", start_block)
         self.assertNotIn("starting MiniCPM in normal mode instead", start_block)
 
-    def test_model_cards_expose_only_a_start_now_button(self):
-        self.assertIn('Content="Start now" Tag="QuickStart"', self.gui)
+    def test_model_cards_expose_one_install_or_start_button(self):
+        self.assertIn('Content="{Binding InstallButtonContent}" Tag="QuickStart"', self.gui)
+        self.assertIn('IsEnabled="{Binding ButtonEnabled}"', self.gui)
         self.assertNotIn('Tag="ModelAction"', self.gui)
         self.assertNotIn("Set active", self.gui)
         self.assertIn("function Start-RowModel(", self.gui)
@@ -274,6 +275,60 @@ class PandaGuiContractTests(unittest.TestCase):
         self.assertNotIn("Stop-MiniBackend", toggle_block)
         self.assertIn("running backend was not changed", toggle_block)
         self.assertIn("next MiniCPM START", toggle_block)
+
+
+class PandaInstallContractTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.manager = MANAGER_PATH.read_text(encoding="utf-8-sig")
+        cls.catalog = json.loads((ROOT / "panda" / "catalog.json").read_text(encoding="utf-8-sig"))
+        cls.components = json.loads((ROOT / "panda" / "components.json").read_text(encoding="utf-8-sig"))
+
+    def test_components_manifest_is_complete(self):
+        components = self.components["components"]
+        self.assertTrue(components, "components.json lists no components")
+        kinds = set()
+        for component in components:
+            with self.subTest(component=component["id"]):
+                self.assertTrue(component["url"].startswith("https://"), component["id"])
+                self.assertGreater(int(component["bytes"]), 0)
+                self.assertRegex(component["sha256"], r"^[0-9a-f]{64}$")
+                self.assertTrue(component["target"])
+                self.assertTrue(component["marker"])
+                self.assertIn(self.components["version"], component["url"])
+                kinds.update(component["models"])
+        self.assertIn("mini", kinds)
+        self.assertIn("gyro", kinds)
+
+    def test_every_catalog_model_can_be_installed(self):
+        catalog_models = {m["id"]: m for m in self.catalog["models"]}
+        self.assertEqual(len(catalog_models), 4)
+        for model_id, model in catalog_models.items():
+            with self.subTest(model=model_id):
+                if model["kind"] == "inkling":
+                    self.assertTrue(model.get("url"), "inkling needs a download URL")
+                elif model["kind"] == "mini":
+                    self.assertTrue(model.get("files"), "mini needs its model files")
+                elif model["kind"] == "gyro":
+                    self.assertTrue(model.get("files"), "gyro needs its model files")
+                    self.assertTrue(model.get("build", {}).get("pack"))
+                    self.assertTrue(model.get("build", {}).get("mtp"))
+                else:
+                    self.fail("unknown model kind " + str(model["kind"]))
+
+    def test_install_marks_a_model_only_after_test_model_passes(self):
+        install_block = extract_braced_block(self.manager, "'install' {")
+        self.assertIn("Ensure-Model $m", install_block)
+        self.assertLess(install_block.index("Ensure-Model $m"), install_block.index("Save-State"))
+        self.assertNotIn("is bundled", install_block)
+
+    def test_ensure_model_builds_gyro_and_rechecks_before_success(self):
+        ensure_block = extract_braced_block(self.manager, "function Ensure-Model($m)")
+        self.assertIn("Ensure-Components", ensure_block)
+        self.assertIn("Build-GyroPack $m", ensure_block)
+        self.assertIn("Build-GyroMtp $m", ensure_block)
+        self.assertGreater(ensure_block.index("if (-not (Test-Model $m))"), ensure_block.index("Build-GyroMtp $m"))
+        self.assertIn("NOT marked installed", ensure_block)
 
 
 if __name__ == "__main__":

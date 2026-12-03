@@ -1,0 +1,56 @@
+{
+  "version": "v0.4.4",
+  "note": "Engine and runtime components published as GitHub release assets. The model files are NOT here: they are downloaded per model by Install, from the URLs in catalog.json.",
+  "components": [
+    {
+      "id": "runtime",
+      "label": "Panda runtime (engine-poly, serve, tools)",
+      "models": ["mini", "gyro"],
+      "url": "https://github.com/dany4ok/panda-engine/releases/download/v0.4.4/panda-runtime-v0.4.4.zip",
+      "bytes": 393912852,
+      "sha256": "2d85cd99aeaa8c3cbaeeaa2aeb3308786753c41a0c8cb04aa1720fcb49cd3699",
+      "target": "runtime\\panda",
+      "marker": "engine-poly\\panda-poly.exe"
+    },
+    {
+      "id": "venv",
+      "label": "Panda runtime Python environment",
+      "models": ["mini", "gyro"],
+      "url": "https://github.com/dany4ok/panda-engine/releases/download/v0.4.4/panda-venv-v0.4.4.zip",
+      "bytes": 480799857,
+      "sha256": "1a6b1c3993e43558cc95be0dece23510b7aa66d626efd1ed04d067e520c8f10e",
+      "target": "runtime\\panda\\.venv",
+      "marker": "Scripts\\python.exe"
+    },
+    {
+      "id": "gyro-engine",
+      "label": "Gyro-S engine (panda.exe, panda-vision, CUDA libraries)",
+      "models": ["gyro"],
+      "url": "https://github.com/dany4ok/panda-engine/releases/download/v0.4.4/panda-gyro-engine-v0.4.4.zip",
+      "bytes": 630122783,
+      "sha256": "06f5c30339e0f9ce9f0a46b79b20f0699af97dbbf9b3c6c31d334061a1bb62ae",
+      "target": "runtime\\gyro-engine",
+      "marker": "panda.exe"
+    },
+    {
+      "id": "minicpm-pack",
+      "label": "MiniCPM-V expert profile and tokenizer",
+      "models": ["mini"],
+      "url": "https://github.com/dany4ok/panda-engine/releases/download/v0.4.4/panda-minicpm-pack-v0.4.4.zip",
+      "bytes": 3445233,
+      "sha256": "59e6cc4b7f7aaa6325b087c75be879124a8e32a334d235734a79e857262246aa",
+      "target": "models\\panda-data\\packs\\minicpmv-q4_k_m",
+      "marker": "expert-profile.txt"
+    },
+    {
+      "id": "gyro-support",
+      "label": "Gyro-S expert profile and rotation table",
+      "models": ["gyro"],
+      "url": "https://github.com/dany4ok/panda-engine/releases/download/v0.4.4/panda-gyro-support-v0.4.4.zip",
+      "bytes": 120243,
+      "sha256": "54c131cf61121a8d02eb742297ad089f02fcd61ba6f33233f2fdd5dd725cd183",
+      "target": "models\\gyro-s-pack",
+      "marker": "expert-profile.bin"
+    }
+  ]
+}

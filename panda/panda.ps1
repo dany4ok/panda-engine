@@ -584,39 +584,136 @@ function Ensure-NinferEngine {
     else { Write-Host ('  ERROR: 7-Zip not found. Extract ' + $archive + ' into ' + $dest + ' manually.'); return $false }
     return (Test-NinferEngine)
 }
+function Get-Components {
+    $path = Join-Path $PSScriptRoot 'components.json'
+    if (-not (Test-Path -LiteralPath $path)) { return @() }
+    try { return @((Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json).components) }
+    catch { Write-Host ('  WARNING: components.json could not be read: ' + $_.Exception.Message); return @() }
+}
+function Test-Component($c) {
+    return (Test-Path -LiteralPath (Join-Path $script:Repo ([string]$c.marker)))
+}
+function Expand-ArchiveFile([string]$Archive, [string]$Destination) {
+    New-Item -ItemType Directory -Force -Path $Destination | Out-Null
+    $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
+    if (Test-Path -LiteralPath $tar) {
+        & $tar -xf $Archive -C $Destination
+        if ($LASTEXITCODE -eq 0) { return $true }
+    }
+    try { Expand-Archive -LiteralPath $Archive -DestinationPath $Destination -Force; return $true }
+    catch { Write-Host ('  ERROR: could not extract ' + $Archive + ': ' + $_.Exception.Message); return $false }
+}
+function Ensure-Component($c) {
+    if (Test-Component $c) { Write-Host ('  ' + $c.id + ': already installed'); return $true }
+    Write-Host ('  ' + $c.id + ': downloading ' + $c.label + ' (' + [Math]::Round([int64]$c.bytes / 1MB, 0) + ' MB)')
+    if ($DryRun) { Write-Host '  [dry-run] would download and extract this component'; return $true }
+    $tmp = Join-Path $env:TEMP ('panda-component-' + $c.id + '.zip')
+    try { Invoke-Download $c.url $tmp | Out-Null } catch { Write-Host ('  ERROR: ' + $_.Exception.Message); return $false }
+    if ($c.sha256 -and -not (Test-LocalFileHash $tmp $c.sha256)) {
+        Write-Host ('  ERROR: ' + $c.id + ' archive does not match its SHA256; it was not extracted.')
+        return $false
+    }
+    if (-not (Expand-ArchiveFile $tmp (Join-Path $script:Repo ([string]$c.target)))) { return $false }
+    Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+    if (-not (Test-Component $c)) {
+        Write-Host ('  ERROR: ' + $c.id + ' extracted, but ' + $c.marker + ' is still missing.')
+        return $false
+    }
+    Write-Host ('  ' + $c.id + ': installed')
+    return $true
+}
+function Ensure-Components([string]$Kind) {
+    foreach ($c in @(Get-Components)) {
+        if ($Kind -and (@($c.models) -notcontains $Kind)) { continue }
+        if (-not (Ensure-Component $c)) { return $false }
+    }
+    return $true
+}
+function Get-PandaPython {
+    $py = Join-Path $script:Repo 'runtime\panda\.venv\Scripts\python.exe'
+    if (Test-Path -LiteralPath $py) { return $py }
+    return $null
+}
+function Test-GyroPack($m) {
+    $pack = Join-Path $script:Repo ([string]$m.build.pack)
+    foreach ($rel in @('index.txt', 'native_experts.txt', 'tokenizer\vocab.json', 'expert-profile.bin')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $pack $rel))) { return $false }
+    }
+    return $true
+}
+function Build-GyroPack($m) {
+    if (Test-GyroPack $m) { Write-Host '  gyro pack: already built'; return $true }
+    $py = Get-PandaPython
+    if (-not $py) { Write-Host '  ERROR: Panda runtime Python is missing; the gyro pack cannot be built.'; return $false }
+    $tool = Join-Path $script:Repo 'runtime\panda\tools\iq_pack.py'
+    Write-Host '  gyro pack: indexing the GGUF (the experts stay in the GGUF, so no 25 GiB experts.bin)'
+    & $py $tool --gguf (Join-Path $script:Repo ([string]$m.build.gguf)) --out (Join-Path $script:Repo ([string]$m.build.pack)) --compat-bf16
+    if ($LASTEXITCODE -ne 0) { Write-Host ('  ERROR: iq_pack.py failed (exit ' + $LASTEXITCODE + ')'); return $false }
+    return (Test-GyroPack $m)
+}
+function Test-GyroMtp($m) {
+    $mtp = Join-Path $script:Repo ([string]$m.build.mtp)
+    foreach ($rel in @('dense.bin', 'experts.bin')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $mtp $rel))) { return $false }
+    }
+    return $true
+}
+function Build-GyroMtp($m) {
+    if (Test-GyroMtp $m) { Write-Host '  gyro mtp: already built'; return $true }
+    $py = Get-PandaPython
+    if (-not $py) { Write-Host '  ERROR: Panda runtime Python is missing; the gyro MTP head cannot be built.'; return $false }
+    $src = Join-Path $env:TEMP 'panda-gyro-mtp-src'
+    Write-Host '  gyro mtp: fetching the MTP tensors from the pinned checkpoint'
+    & $py (Join-Path $script:Repo 'runtime\panda\tools\mtp_fetch.py') fetch --out $src
+    if ($LASTEXITCODE -ne 0) { Write-Host ('  ERROR: mtp_fetch.py failed (exit ' + $LASTEXITCODE + ')'); return $false }
+    Write-Host '  gyro mtp: packing'
+    & $py (Join-Path $script:Repo 'runtime\panda\tools\mtp_pack.py') --src $src --experts q2_0 --out (Join-Path $script:Repo ([string]$m.build.mtp))
+    if ($LASTEXITCODE -ne 0) { Write-Host ('  ERROR: mtp_pack.py failed (exit ' + $LASTEXITCODE + ')'); return $false }
+    return (Test-GyroMtp $m)
+}
+function Get-MissingModelFiles($m) {
+    $missing = @()
+    if ($m.artifact -and -not (Test-Path -LiteralPath (Join-Path $script:Repo ('models\' + $m.artifact)))) { $missing += ('models\' + $m.artifact) }
+    foreach ($f in @($m.files)) { if ($f -and -not (Test-Path -LiteralPath (Join-Path $script:Repo ([string]$f.target)))) { $missing += [string]$f.target } }
+    if ($m.build) {
+        if (-not (Test-GyroPack $m)) { $missing += ([string]$m.build.pack + ' (pack)') }
+        if (-not (Test-GyroMtp $m)) { $missing += ([string]$m.build.mtp + ' (MTP)') }
+    }
+    return $missing
+}
 function Ensure-Model($m) {
     Write-Host ("[" + $m.id + "] " + $m.label)
     if (Test-Model $m) { Write-Host '  already installed'; return $true }
     if ($DryRun) { Write-Host '  [dry-run] would install this model'; return $true }
+    if (-not (Ensure-Components $m.kind)) { return $false }
     switch ($m.kind) {
         'inkling' {
             if (-not (Ensure-NinferEngine)) { return $false }
             $dest = Join-Path $script:Repo ('models\' + $m.artifact)
-            try { return (Invoke-Download $m.url $dest) } catch { Write-Host ("  ERROR: " + $_.Exception.Message); return $false }
+            try { Invoke-Download $m.url $dest | Out-Null } catch { Write-Host ("  ERROR: " + $_.Exception.Message); return $false }
         }
         'mini' {
-            $base = Split-Path -Parent $script:cat.roots.knownMiniData
             foreach ($f in $m.files) {
-                try { Invoke-Download $f.url (Join-Path $base $f.target) | Out-Null }
+                try { Invoke-Download $f.url (Join-Path $script:Repo $f.target) | Out-Null }
                 catch { Write-Host ("  ERROR: " + $_.Exception.Message); return $false }
             }
-            if (-not (Test-Model $m)) {
-                Write-Host '  ERROR: MiniCPM runtime is incomplete. Need the Panda Engine runtime with .venv\Scripts\python.exe, serve\server.py, panda-minicpmv-q4_k_m.json, and the expert profile + tokenizer in Panda Engine model data.'
-                Write-Host '  See panda/README.md. The model is NOT marked installed.'
-                return $false
-            }
-            return $true
         }
         'gyro' {
-            if (Test-Model $m) {
-                Write-Host '  Gyro-S model, pack and engine are bundled in Panda Engine. Nothing to download.'
-                return $true
+            foreach ($f in @($m.files)) {
+                try { Invoke-Download $f.url (Join-Path $script:Repo $f.target) | Out-Null }
+                catch { Write-Host ("  ERROR: " + $_.Exception.Message); return $false }
             }
-            Write-Host '  ERROR: Gyro-S files are missing from models\gyro-s*, models\gyro-s-pack, models\gyro-s-mtp or runtime\gyro-engine.'
-            return $false
+            if (-not (Build-GyroPack $m)) { return $false }
+            if (-not (Build-GyroMtp $m)) { return $false }
         }
     }
-    return $false
+    if (-not (Test-Model $m)) {
+        Write-Host '  ERROR: still incomplete after install; the model is NOT marked installed.'
+        foreach ($missing in @(Get-MissingModelFiles $m)) { Write-Host ('    missing: ' + $missing) }
+        return $false
+    }
+    Write-Host '  installed'
+    return $true
 }
 function Get-OtherRouterBackendPorts {
     $protected = @()
@@ -1944,35 +2041,21 @@ function Invoke-GuiAction([string]$Action, [string]$SelectedModelId, [int]$Conte
             'install' {
                 $m = Find-Model $SelectedModelId
                 if (-not $m) { return [pscustomobject]@{ success = $false; message = 'Model is not in the Panda Engine catalog.' } }
-                if ($m.kind -eq 'gyro') {
-                    # Gyro-S is bundled; just mark it installed (files already on disk)
-                    $mutex = Enter-BackendLifecycleLock
-                    if (-not $mutex) { return [pscustomobject]@{ success = $false; message = 'Files were installed, but state could not be saved because another action is in progress. Refresh status.' } }
-                    try {
-                        $s = Get-State
-                        $tmp = @($s.downloaded) + @($m.id)
-                        $s.downloaded = @($tmp | Select-Object -Unique)
-                        Save-State $s
-                    } finally {
-                        Exit-BackendLifecycleLock $mutex
-                    }
-                    return [pscustomobject]@{ success = $true; message = ($m.label + ' is installed. It was not started.') }
+                if (-not (Ensure-Model $m)) {
+                    $missing = @(Get-MissingModelFiles $m)
+                    $detail = if ($missing.Count) { ' Missing: ' + ($missing -join ', ') + '.' } else { '' }
+                    return [pscustomobject]@{ success = $false; message = ('Install did not complete for ' + $m.label + '.' + $detail + ' Check the launcher output.') }
                 }
-                $ok = Ensure-Model $m
-                if ($ok) {
-                    $mutex = Enter-BackendLifecycleLock
-                    if (-not $mutex) { return [pscustomobject]@{ success = $false; message = 'Files were installed, but state could not be saved because another action is in progress. Refresh status.' } }
-                    try {
+                $mutex = Enter-BackendLifecycleLock
+                if (-not $mutex) { return [pscustomobject]@{ success = $false; message = 'Files were installed, but state could not be saved because another action is in progress. Refresh status.' } }
+                try {
                     $s = Get-State
-                    $tmp = @($s.downloaded) + @($m.id)
-                    $s.downloaded = @($tmp | Select-Object -Unique)
+                    $s.downloaded = @(@($s.downloaded) + @($m.id) | Select-Object -Unique)
                     Save-State $s
-                    } finally {
-                        Exit-BackendLifecycleLock $mutex
-                    }
-                    return [pscustomobject]@{ success = $true; message = ($m.label + ' is installed. It was not started.') }
+                } finally {
+                    Exit-BackendLifecycleLock $mutex
                 }
-                return [pscustomobject]@{ success = $false; message = 'Installation did not complete. Check the launcher output and model files.' }
+                return [pscustomobject]@{ success = $true; message = ($m.label + ' is installed. It was not started.') }
             }
             'setactive' {
                 $m = Find-Model $SelectedModelId

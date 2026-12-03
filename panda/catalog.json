@@ -70,7 +70,24 @@
       "label": "Gyro Gyro S (in Panda Engine)",
       "provider": "panda/gyro-gyro-s",
       "serverConfig": "panda-gyro-s.json",
-      "port": 8183
+      "port": 8183,
+      "files": [
+        {
+          "name": "Qwen3.8-Flash-Next-Gyro-S-TQ1_0.gguf",
+          "url": "https://huggingface.co/agentionai/Qwen3.8-Flash-Next-Gyro-GGUF/resolve/main/Qwen3.8-Flash-Next-Gyro-S-TQ1_0.gguf",
+          "target": "models\\gyro-s\\Qwen3.8-Flash-Next-Gyro-S-TQ1_0.gguf"
+        },
+        {
+          "name": "mmproj-F16.gguf",
+          "url": "https://huggingface.co/agentionai/Qwen3.8-Flash-Next-Gyro-GGUF/resolve/main/mmproj-F16.gguf",
+          "target": "models\\gyro-s\\mmproj-Qwen3.8-Flash-Next-BF16.gguf"
+        }
+      ],
+      "build": {
+        "gguf": "models\\gyro-s\\Qwen3.8-Flash-Next-Gyro-S-TQ1_0.gguf",
+        "pack": "models\\gyro-s-pack",
+        "mtp": "models\\gyro-s-mtp"
+      }
     }
   ]
 }
