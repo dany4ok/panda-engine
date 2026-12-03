@@ -1888,7 +1888,7 @@ function Get-GuiStatus {
                 installed  = [bool](Test-Model $m)
                 active     = ([string]$s.active -eq $modelId)
                 running    = ($backendRunning -and $routeModel -eq $modelId)
-                canInstall = ($m.kind -ne 'gyro')
+                canInstall = $true
             }
         }
     )
