@@ -2,6 +2,8 @@
 
 Public snapshot of the local setup we built and benchmarked on an **RTX 5070 Ti 16 GB**.
 
+**Panda Engine** is a personal local engine built to run models that fit in **32 GB RAM + 16 GB VRAM**.
+
 ## What this repo contains
 
 - `panda.exe` — the desktop launcher, with a panda icon (`panda.ico`). Double-click it to open Panda Engine's Model Library and start its isolated local API at `127.0.0.1:8081/v1`; pass `--console` to open the legacy text menu. `START.bat` is kept as a thin wrapper around `panda.exe` for older scripts. Panda Engine owns its runtimes in `runtime/` and all model data in `models/`, routes requests to the active backend on an internal port, and includes the adaptive VRAM game mode for MiniCPM. Gyro-S is copied into Panda Engine (model, pack and engine) and runs from there without opening Panda Engine. See `panda/README.md`.
