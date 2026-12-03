@@ -333,7 +333,8 @@ class PandaInstallContractTests(unittest.TestCase):
         self.assertIn("Test-ComponentMarkers 'mini'", block)
         self.assertIn("Test-ComponentMarkers 'gyro'", block)
         markers = extract_braced_block(self.manager, "function Test-ComponentMarkers(")
-        self.assertIn("@($c.models) -notcontains $Kind", markers)
+        self.assertIn("-contains $Kind", markers)
+        self.assertIn("$comps.Count -eq 0", markers)
         self.assertIn("Test-Component $c", markers)
 
     def test_extraction_never_writes_a_half_target(self):
@@ -347,8 +348,8 @@ class PandaInstallContractTests(unittest.TestCase):
 
     def test_server_config_rewrite_is_guarded_and_backed_up(self):
         block = extract_braced_block(self.manager, "function Update-ServerConfigPaths")
-        self.assertIn("$text.Contains($stale)", block)
-        self.assertIn(".bak", block)
+        self.assertIn("$rootEnds", block)
+        self.assertIn(".bak", block); self.assertIn("System.IO.File]::Replace", block); self.assertIn("UTF8Encoding($false)", block)
         self.assertNotIn("$stale -notmatch", block)
 
     def test_model_files_are_checked_where_install_writes_them(self):

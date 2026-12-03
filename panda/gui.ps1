@@ -1069,7 +1069,7 @@ function Update-SettingsControls {
                 $script:ContextBox.IsEnabled = $false
                 $script:ConcurrencyBox.IsEnabled = $false
                 $script:ConcurrencyBox.SelectedIndex = -1
-                $script:ContextHelp.Text = 'Gyro-S context is fixed at 128K by its bundled runtime configuration.'
+                $script:ContextHelp.Text = 'Gyro-S context is fixed at 128K by its installed runtime configuration.'
                 $script:GameModeState.Text = 'Game Mode only applies to MiniCPM; no Gyro-S setting is changed.'
                 $script:SettingsSaveMessage.Text = 'Gyro-S settings are read-only here.'
             }
@@ -1098,7 +1098,7 @@ function Update-SettingsControls {
         if ($model.artifact) { $fileNames += [string]$model.artifact }
         if ($model.files) { $fileNames += @($model.files | ForEach-Object { [string]$_.name }) }
         if ($model.serverConfig) { $fileNames += [string]$model.serverConfig }
-        if ($fileNames.Count -eq 0) { $fileNames = @('Bundled Panda Engine runtime') }
+        if ($fileNames.Count -eq 0) { $fileNames = @('Files are installed with the components') }
         $script:SettingsFiles.Text = $fileNames -join "`r`n"
         $script:SaveSettingsButton.IsEnabled = (-not $script:PreviewState) -and ($model.kind -in @('inkling','mini'))
         if (-not $script:ApiStatus -and -not $script:PreviewState) {

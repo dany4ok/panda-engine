@@ -1,6 +1,7 @@
 ﻿{
-    "context":  131072,
+    "context":  90112,
     "artifact":  "Inkling-2-Mini-UD-Q2_K_XL-ninfer-v3.ninfer",
     "reasoning":  "low",
-    "port":  8181
+    "port":  8181,
+    "concurrency":  2
 }

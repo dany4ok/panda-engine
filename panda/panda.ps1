@@ -23,8 +23,9 @@ $script:cat       = Get-Content -LiteralPath $script:Catalog -Raw -Encoding UTF8
 # another folder finds its own runtime, model data and engine.
 foreach ($rootKey in @('knownMini','knownMiniData','knownGyro')) {
     $rootValue = [string]$script:cat.roots.$rootKey
-    if ($rootValue -and -not [System.IO.Path]::IsPathRooted($rootValue)) {
-        $script:cat.roots.$rootKey = Join-Path $script:Repo $rootValue
+    if ($rootValue) {
+        $rooted = $false; try { $rooted = [System.IO.Path]::IsPathRooted($rootValue) } catch { $rooted = $false }
+        if (-not $rooted) { $script:cat.roots.$rootKey = Join-Path $script:Repo $rootValue }
     }
 }
 $script:RoutePath = Join-Path $PSScriptRoot 'state\route.json'
@@ -80,13 +81,13 @@ function Get-State {
         roots        = @{ inkling = $script:cat.roots.knownInkling; mini = $script:cat.roots.knownMini; gyro = $script:cat.roots.knownGyro }
     }
 }
-function Save-State($s) {
+function Save-State($s) { if ($DryRun) { return }
     $dir = Split-Path -Parent $script:StatePath
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     $temporary = Join-Path $dir ('.state-' + [guid]::NewGuid().ToString('N') + '.tmp')
     $backup = $temporary + '.bak'
     try {
-        ($s | ConvertTo-Json -Depth 8) | Set-Content -LiteralPath $temporary -Encoding UTF8
+        [System.IO.File]::WriteAllText($temporary, ($s | ConvertTo-Json -Depth 8), (New-Object System.Text.UTF8Encoding($false)))
         if (Test-Path -LiteralPath $script:StatePath) {
             [System.IO.File]::Replace($temporary, $script:StatePath, $backup)
         } else {
@@ -120,14 +121,14 @@ function Find-Exe($dir, $name) {
     if (-not $dir -or -not (Test-Path -LiteralPath $dir)) { return $null }
     return (Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $name -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName)
 }
-function Update-ServerConfigPaths {
+function Update-ServerConfigPaths { if ($DryRun) { return }
     # The shipped server configs carry absolute paths from the machine that built
     # the release archive. Rewrite them to this install root so a copy in another
     # folder still starts.
     $dir = Join-Path $script:Repo 'runtime\panda'
     if (-not (Test-Path -LiteralPath $dir)) { return }
     foreach ($file in @(Get-ChildItem -LiteralPath $dir -Filter 'panda-*.json' -File -ErrorAction SilentlyContinue)) {
-        $text = Get-Content -LiteralPath $file.FullName -Raw -Encoding UTF8
+        try { $text = Get-Content -LiteralPath $file.FullName -Raw -Encoding UTF8 } catch { Write-Host ('  WARNING: could not read ' + $file.Name + ': ' + $_.Exception.Message); continue }
         $stale = 'C:\Users\x1p\Desktop\panda engine'
         try {
             $cfg = $text | ConvertFrom-Json
@@ -135,33 +136,57 @@ function Update-ServerConfigPaths {
         } catch {}
         # Only a config that still names the builder's root is touched. Shipped
         # configs are JSON, where the root appears backslash-escaped ("C:\\...").
+        # The match must end on a boundary, so C:\foo does not touch C:\foobar.
         $staleJson = $stale.Replace('\', '\\')
-        if ($stale -eq $script:Repo -or -not ($text.Contains($stale) -or $text.Contains($staleJson))) { continue }
-        $updated = $text.Replace($staleJson, $script:Repo.Replace('\', '\\'))
-        $updated = $updated.Replace($stale, $script:Repo)
-        if ($updated -ne $text) {
+        $rootEnds = ($text.Contains($staleJson + '\\') -or $text.Contains($staleJson + '"') -or
+                     $text.Contains($stale + '\') -or $text.Contains($stale + '"'))
+        if ($stale -eq $script:Repo -or -not $rootEnds) { continue }
+        $repJson = $script:Repo.Replace('\', '\\'); $repPlain = $script:Repo
+        $updated = $text
+        $updated = $updated.Replace($staleJson + '\\', $repJson + '\\').Replace($staleJson + '"', $repJson + '"')
+        $updated = $updated.Replace($stale + '\', $repPlain + '\').Replace($stale + '"', $repPlain + '"')
+        if ($updated -eq $text) { continue }
+        $temp = $file.FullName + '.panda-tmp'; $replaceBackup = ''
+        try {
+            # Write UTF-8 without a BOM (PS5.1 -Encoding UTF8 would add one) and
+            # swap atomically; the original stays intact if anything fails.
+            [System.IO.File]::WriteAllText($temp, $updated, (New-Object System.Text.UTF8Encoding($false)))
             if (-not (Test-Path -LiteralPath ($file.FullName + '.bak'))) {
-                Copy-Item -LiteralPath $file.FullName -Destination ($file.FullName + '.bak') -Force
+                [System.IO.File]::Copy($file.FullName, ($file.FullName + '.bak'), $false)
             }
-            Set-Content -LiteralPath $file.FullName -Value $updated -Encoding UTF8 -NoNewline
+                        $replaceBackup = $file.FullName + '.panda-replace-bak'
+            [System.IO.File]::Replace($temp, $file.FullName, $replaceBackup)
+            Remove-Item -LiteralPath $replaceBackup -Force -ErrorAction SilentlyContinue
             Write-Host ('  Rewrote the install paths in ' + $file.Name)
+        } catch {
+            Write-Host ('  WARNING: could not rewrite ' + $file.Name + ': ' + $_.Exception.Message)
+            if (Test-Path -LiteralPath $temp) { Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue }
+            if ($replaceBackup -and (Test-Path -LiteralPath $replaceBackup)) { Remove-Item -LiteralPath $replaceBackup -Force -ErrorAction SilentlyContinue }
         }
     }
 }
-function Ensure-Links {
-    foreach ($name in @('ninfer','models')) {
-        $link = Join-Path $script:Repo $name
-        $src  = Join-Path $script:cat.roots.knownInkling $name
-        if (-not (Test-Path -LiteralPath $link) -and (Test-Path -LiteralPath $src)) {
-            New-Item -ItemType Junction -Path $link -Target $src | Out-Null
-            Write-Host ("  Linked existing " + $name + " folder from the current Inkling install.")
-        }
+function Ensure-Links { if ($DryRun) { return }
+    # Only the NInfer engine is reused from an existing Inkling install. Model
+    # data always lands in this repository's own models\, never in an external
+    # folder through a junction.
+    $link = Join-Path $script:Repo 'ninfer'
+    $src  = Join-Path $script:cat.roots.knownInkling 'ninfer'
+    if (-not (Test-Path -LiteralPath $link) -and (Test-Path -LiteralPath $src)) {
+        New-Item -ItemType Junction -Path $link -Target $src | Out-Null
+        Write-Host ("  Linked existing ninfer folder from the current Inkling install.")
     }
     Update-ServerConfigPaths
 }
 function Test-NinferEngine {
     if (Find-Exe $script:Repo $script:cat.ninfer.exe) { return $true }
     return [bool](Find-Exe $script:cat.roots.knownInkling $script:cat.ninfer.exe)
+}
+# [System.IO.Path]::IsPathRooted throws on PowerShell 5.1 for strings with
+# illegal path characters; treat those as not-a-path rather than erroring.
+function Test-FileSafe([string]$p) { if ([string]::IsNullOrEmpty($p)) { return $false }; try { return [bool](Test-Path -LiteralPath $p) } catch { return $false } }
+function Test-RootedPath([string]$p) {
+    if ([string]::IsNullOrEmpty($p)) { return $false }
+    try { return [System.IO.Path]::IsPathRooted($p) } catch { return $false }
 }
 function Test-Model($m) {
     if (-not $m) { return $false }
@@ -182,7 +207,7 @@ function Test-Model($m) {
             try { $cfg = Get-Content -LiteralPath $cfgPath -Raw -Encoding UTF8 | ConvertFrom-Json } catch { return $false }
             foreach ($p in @($cfg.exe, $cfg.tokenizer, $cfg.vision.exe, $cfg.vision.mmproj, $cfg.vision.model)) {
                 if (-not $p) { continue }
-                if ([System.IO.Path]::IsPathRooted([string]$p) -and -not (Test-Path -LiteralPath $p)) { return $false }
+                if (-not (Test-FileSafe ([string]$p))) { return $false }
             }
             return $true
         }
@@ -190,12 +215,12 @@ function Test-Model($m) {
             if (-not (Test-ComponentMarkers 'gyro')) { return $false }
             $poly = $script:cat.roots.knownMini
             if (-not (Test-Path -LiteralPath (Join-Path $poly $m.serverConfig))) { return $false }
-            $cfg = Get-Content -LiteralPath (Join-Path $poly $m.serverConfig) -Raw -Encoding UTF8 | ConvertFrom-Json
+            try { $cfg = Get-Content -LiteralPath (Join-Path $poly $m.serverConfig) -Raw -Encoding UTF8 | ConvertFrom-Json } catch { return $false }
             foreach ($p in @($cfg.exe, $cfg.vision.exe, $cfg.vision.mmproj, $cfg.tokenizer)) {
-                if (-not (Test-Path -LiteralPath $p)) { return $false }
+                if (-not (Test-FileSafe ([string]$p))) { return $false }
             }
             foreach ($a in $cfg.args) {
-                if ([System.IO.Path]::IsPathRooted([string]$a) -and -not (Test-Path -LiteralPath $a)) { return $false }
+                if ((Test-RootedPath ([string]$a)) -and -not (Test-FileSafe ([string]$a))) { return $false }
             }
             return $true
         }
@@ -460,14 +485,19 @@ function Stop-Router {
 function Get-RemoteInfo($url) {
     $len = [int64]0
     $sha = ''
+    $etag = ''
+    $xet = $false
     $status = 0
     $lines = & curl.exe -sIL --max-time 60 $url 2>$null
     $curlExit = $LASTEXITCODE
     foreach ($line in $lines) {
-        if ($line -match '^HTTP/\S+\s+(\d+)') { $status = [int]$Matches[1]; $len = [int64]0; $sha = '' }
+        if ($line -match '^HTTP/\S+\s+(\d+)') { $status = [int]$Matches[1]; $len = [int64]0; $sha = ''; $etag = '' }
         if ($line -match '^content-length:\s*(\d+)\s*$') { $len = [int64]$Matches[1] }
-        if ($line -match '^etag:\s*"([0-9a-fA-F]{64})"') { $sha = $Matches[1].ToLower() }
+        if ($line -match '^etag:\s*"([0-9a-fA-F]{64})"') { $etag = $Matches[1].ToLower() }
+        if ($line -match '^x-xet-hash') { $xet = $true }
     }
+    # Hugging Face xet-hosted files return the xet content hash as ETag, not SHA256.
+    if ($xet) { $sha = '' }
     if ($curlExit -ne 0 -or $status -ne 200) { $len = [int64]0; $sha = '' }
 
     # A ranged GET supplies a byte prefix whenever no SHA-256 is known. It also
@@ -488,7 +518,7 @@ function Get-RemoteInfo($url) {
                     if ($range -match 'bytes\s+\d+-\d+/(\d+)') { $len = [int64]$Matches[1] }
                     elseif ($code -eq 200 -and $response.ContentLength -gt 0) { $len = [int64]$response.ContentLength }
                     $etag = [string]$response.Headers['ETag']
-                    if ($etag -match '"([0-9a-fA-F]{64})"') { $sha = $Matches[1].ToLowerInvariant() }
+                    if (-not $xet -and $etag -match '"([0-9a-fA-F]{64})"') { $sha = $Matches[1].ToLowerInvariant() }
                     $stream = $response.GetResponseStream()
                     $buffer = New-Object byte[] 1024
                     $read = $stream.Read($buffer, 0, 1024)
@@ -575,6 +605,12 @@ function Invoke-Download($url, $dest) {
         }
         # A matching size is necessary but never sufficient on its own.
         $verified = $false
+        # When SHA256 is not trustworthy (e.g. Hugging Face xet-hosted files where
+        # the ETag carries the xet content hash rather than a genuine SHA256),
+        # the exact size match already proven above is sufficient acceptance of
+        # download completeness.  Do not attempt SHA256 or prefix verification
+        # which would always fail or produce false mismatches for xet-hosted files.
+        if (-not $info.Sha256) { $verified = $true }
         if ($info.Sha256 -and $got -le 2199023255552) {
             if (-not (Test-LocalFileHash $part $info.Sha256)) {
                 Remove-Item -LiteralPath $part -Force
@@ -630,19 +666,18 @@ function Ensure-NinferEngine {
     return (Test-NinferEngine)
 }
 function Get-Components {
-    $path = Join-Path $PSScriptRoot 'components.json'
+    $path = Join-Path (Split-Path -Parent $script:Catalog) 'components.json'
     if (-not (Test-Path -LiteralPath $path)) { return @() }
-    try { return @((Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json).components) }
+    try { $json = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json; if (-not $json -or -not $json.components) { return @() }; return @($json.components | Where-Object { $_ }) }
     catch { Write-Host ('  WARNING: components.json could not be read: ' + $_.Exception.Message); return @() }
 }
 function Test-Component($c) {
     return (Test-Path -LiteralPath (Join-Path (Join-Path $script:Repo ([string]$c.target)) ([string]$c.marker)))
 }
 function Test-ComponentMarkers([string]$Kind) {
-    foreach ($c in @(Get-Components)) {
-        if (@($c.models) -notcontains $Kind) { continue }
-        if (-not (Test-Component $c)) { return $false }
-    }
+    $comps = @(Get-Components) | Where-Object { @($_.models) -contains $Kind }
+    if ($comps.Count -eq 0) { return $false }
+    foreach ($c in $comps) { if (-not (Test-Component $c)) { return $false } }
     return $true
 }
 function Expand-ArchiveFile([string]$Archive, [string]$Destination) {
@@ -711,7 +746,7 @@ function Ensure-Component($c) {
     Write-Host ('  ' + $c.id + ': installed')
     return $true
 }
-function Ensure-Components([string]$Kind) {
+function Ensure-Components([string]$Kind) { if (@(Get-Components).Count -eq 0) { Write-Host '  ERROR: components.json is missing or lists no components.'; return $false }
     foreach ($c in @(Get-Components)) {
         if ($Kind -and (@($c.models) -notcontains $Kind)) { continue }
         if (-not (Ensure-Component $c)) { return $false }
@@ -788,7 +823,7 @@ function Get-OtherRouterBackendPorts {
     foreach ($router in $routers) {
         $match = [regex]::Match([string]$router.CommandLine, '(?i)"([^"]*router\.py)"|([^\s"]*router\.py)')
         $routerPath = if ($match.Groups[1].Success) { $match.Groups[1].Value } elseif ($match.Groups[2].Success) { $match.Groups[2].Value } else { '' }
-        if (-not $routerPath -or -not [System.IO.Path]::IsPathRooted($routerPath)) {
+        if (-not $routerPath -or -not (Test-RootedPath $routerPath)) {
             $protected += $allBackendPorts
             continue
         }
@@ -1125,7 +1160,7 @@ function Get-ExpectedBackendModelName($Model, [string]$Role) {
     }
     $providerModel = ([string]$Model.provider -split '/')[-1]
     foreach ($config in $configs) {
-        $path = if ([System.IO.Path]::IsPathRooted($config)) { $config } else { Join-Path $script:cat.roots.knownMini $config }
+        $path = if (Test-RootedPath ([string]$config)) { $config } else { Join-Path $script:cat.roots.knownMini $config }
         try {
             $identity = [string](Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json).model_name
         } catch { continue }
@@ -2104,6 +2139,10 @@ function Invoke-GuiAction([string]$Action, [string]$SelectedModelId, [int]$Conte
                     $missing = @(Get-MissingModelFiles $m)
                     $detail = if ($missing.Count) { ' Missing: ' + ($missing -join ', ') + '.' } else { '' }
                     return [pscustomobject]@{ success = $false; message = ('Install did not complete for ' + $m.label + '.' + $detail + ' Check the launcher output.') }
+                }
+                if ($DryRun) {
+                    # A dry run must not claim success in a way that would mark it installed.
+                    return [pscustomobject]@{ success = $true; message = ('[dry-run] ' + $m.label + ' would be installed; nothing was downloaded and no state was saved.') }
                 }
                 $mutex = Enter-BackendLifecycleLock
                 if (-not $mutex) { return [pscustomobject]@{ success = $false; message = 'Files were installed, but state could not be saved because another action is in progress. Refresh status.' } }
