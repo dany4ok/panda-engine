@@ -248,6 +248,8 @@ class PandaGuiContractTests(unittest.TestCase):
         self.assertNotIn("starting MiniCPM in normal mode instead", start_block)
 
     def test_model_cards_expose_one_install_or_start_button(self):
+        # v0.4.9: each card keeps its single primary action (Install or Start
+        # now) and gains a separate destructive Uninstall button.
         self.assertIn('Content="{Binding InstallButtonContent}" Tag="QuickStart"', self.gui)
         self.assertIn('IsEnabled="{Binding ButtonEnabled}"', self.gui)
         self.assertNotIn('Tag="ModelAction"', self.gui)
@@ -257,6 +259,52 @@ class PandaGuiContractTests(unittest.TestCase):
         self.assertNotIn("MessageBox", start_block)
         self.assertIn("Start-ManagerAction 'Start'", start_block)
         self.assertIn("QuickStartEnabled = [bool]($quickStartEnabled -and (-not [bool]$script:PreviewState))", self.gui)
+
+    def test_model_cards_expose_uninstall_button_with_confirmation(self):
+        self.assertIn('Content="Uninstall" Tag="Uninstall"', self.gui)
+        self.assertIn('IsEnabled="{Binding UninstallEnabled}"', self.gui)
+        self.assertIn('Style="{StaticResource DangerButton}"', self.gui)
+        # The card dispatches on Tag, and Uninstall asks before deleting.
+        handler = extract_braced_block(self.gui, "$script:ModelsList.AddHandler(")
+        self.assertIn("[string]$button.Tag -eq 'Uninstall'", handler)
+        self.assertIn("Confirm uninstall", handler)
+        self.assertIn("[Windows.MessageBoxButton]::YesNo", handler)
+        self.assertIn("Start-ManagerAction 'Uninstall'", handler)
+        # Enabled only for installed, non-serving models, never in preview.
+        self.assertIn(
+            "UninstallEnabled = [bool]($model.installed -and (-not $model.running) -and (-not [bool]$script:PreviewState))",
+            self.gui,
+        )
+        self.assertIn("'Uninstall' { 'Uninstalling model: deleting its files from disk...' }", self.gui)
+        self.assertIn("'Uninstall' { 1800 }", self.gui)
+
+    def test_uninstall_action_is_guarded(self):
+        block = extract_braced_block(self.manager, "'uninstall' {")
+        # Path guard runs before any deletion and rejects escapes from models\.
+        self.assertIn("[System.IO.Path]::GetFullPath", block)
+        self.assertIn("resolves outside the models folder", block)
+        self.assertLess(block.index("resolves outside the models folder"), block.index("Remove-Item"))
+        # Serving models are refused.
+        self.assertIn("is serving; stop it before uninstalling", block)
+        self.assertIn("Get-NetTCPConnection", block)
+        # Regression (v0.4.9 bug): a single listener unrolls to a bare
+        # CimInstance whose .Count is empty, so the refusal must collect the
+        # query result with @() and also check the route's listener process.
+        self.assertIn("@(if ($port -gt 0) { Get-NetTCPConnection", block)
+        self.assertIn("$routeProcAlive", block)
+        self.assertIn("-or $routeProcAlive", block)
+        # Deletion happens under the lifecycle lock and updates state.
+        self.assertIn("Enter-BackendLifecycleLock", block)
+        self.assertLess(block.index("Enter-BackendLifecycleLock"), block.index("Remove-Item"))
+        self.assertIn("Exit-BackendLifecycleLock", block)
+        self.assertIn("$s.downloaded", block)
+        self.assertIn("$s.active", block)
+        # Dry run must not delete.
+        self.assertIn("$DryRun", block)
+        self.assertLess(block.index("$DryRun"), block.index("Remove-Item"))
+        # Uninstall never stops or starts backends itself.
+        for operation in ("Start-Model", "Stop-PandaEngine", "Stop-CurrentEngine", "Start-Router"):
+            self.assertNotIn(operation, block)
 
     def test_launcher_routes_extra_flags_to_console(self):
         launcher = (ROOT / "panda" / "panda-launcher.cs").read_text(encoding="utf-8-sig")

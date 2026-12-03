@@ -578,10 +578,16 @@ public static class PandaAppIdentity {
                     <StackPanel Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right">
                       <TextBlock Text="{Binding Runtime}" FontSize="10" Foreground="#69768A"
                                  HorizontalAlignment="Center" Margin="0,0,0,5"/>
-                      <Button Content="{Binding InstallButtonContent}" Tag="QuickStart" Style="{StaticResource ModelActionButton}"
-                              Height="34" IsEnabled="{Binding ButtonEnabled}"
-                              ToolTip="{Binding InstallButtonToolTip}"
-                              AutomationProperties.Name="{Binding InstallButtonToolTip}"/>
+                      <StackPanel Orientation="Horizontal">
+                        <Button Content="{Binding InstallButtonContent}" Tag="QuickStart" Style="{StaticResource ModelActionButton}"
+                                Height="34" IsEnabled="{Binding ButtonEnabled}"
+                                ToolTip="{Binding InstallButtonToolTip}"
+                                AutomationProperties.Name="{Binding InstallButtonToolTip}"/>
+                        <Button Content="Uninstall" Tag="Uninstall" Style="{StaticResource DangerButton}"
+                                Height="34" Margin="8,0,0,0" IsEnabled="{Binding UninstallEnabled}"
+                                ToolTip="{Binding UninstallToolTip}"
+                                AutomationProperties.Name="{Binding UninstallToolTip}"/>
+                      </StackPanel>
                     </StackPanel>
                   </Grid>
                 </Border>
@@ -620,7 +626,7 @@ public static class PandaAppIdentity {
                        IsIndeterminate="True" Visibility="Collapsed" AutomationProperties.Name="Model action progress"/>
           <TextBlock x:Name="ActionProgressText" FontSize="10" Foreground="#69768A" Margin="0,5,0,0"
                      TextWrapping="Wrap" Visibility="Collapsed"/>
-          <TextBlock Text="Installed files stay on disk when a catalog entry is removed."
+          <TextBlock Text="Uninstall deletes a model's files from disk; install downloads them again."
                      FontSize="10" Foreground="#748196" TextWrapping="Wrap" Margin="0,14,0,0"/>
         </StackPanel>
       </Border>
@@ -1956,6 +1962,10 @@ function Convert-StatusToRows($Status) {
                 ButtonEnabled = ($installEnabled -or $quickStartEnabled) -and (-not [bool]$script:PreviewState)
                 QuickStartEnabled = [bool]($quickStartEnabled -and (-not [bool]$script:PreviewState))
                 QuickStartAccessibleName = [string]$quickStartHint
+                # Uninstall is offered only for installed models that are not
+                # serving; the manager re-checks both before deleting anything.
+                UninstallEnabled = [bool]($model.installed -and (-not $model.running) -and (-not [bool]$script:PreviewState))
+                UninstallToolTip = if ($model.installed) { 'Uninstall ' + [string]$model.label + ': delete its files from disk' } else { [string]$model.label + ' is not installed' }
             }
         }
     )
@@ -2220,15 +2230,16 @@ function Start-ManagerAction([string]$Action, [string]$SelectedModelId = '', [in
         'Initialize' { 'Starting the Panda Engine API...' }
         'Status' { 'Refreshing model and service status...' }
         'Install' { 'Installing model. Controls are disabled while this runs.' }
+        'Uninstall' { 'Uninstalling model: deleting its files from disk...' }
         'Start' { 'Starting model and updating the route...' }
         'Stop' { 'Stopping the API and backends...' }
         default { 'Updating Panda Engine...' }
     }
     Set-ActionMessage $busyMessage
-    $script:ActionProgress.Visibility = if ($Action -in @('Install','Start')) { 'Visible' } else { 'Collapsed' }
+    $script:ActionProgress.Visibility = if ($Action -in @('Install','Start','Uninstall')) { 'Visible' } else { 'Collapsed' }
     $script:ActionProgressText.Visibility = $script:ActionProgress.Visibility
     $script:ActionProgress.IsIndeterminate = $true
-    $script:ActionProgressText.Text = if ($Action -eq 'Start') { 'Loading; the backend does not report a percentage.' } else { 'Preparing; progress is unavailable until the download starts.' }
+    $script:ActionProgressText.Text = if ($Action -eq 'Start') { 'Loading; the backend does not report a percentage.' } elseif ($Action -eq 'Uninstall') { 'Deleting files; large models can take a few minutes.' } else { 'Preparing; progress is unavailable until the download starts.' }
 
     $token = [guid]::NewGuid().ToString('N')
     $outPath = Join-Path $env:TEMP ('panda-engine-gui-' + $token + '.out')
@@ -2243,6 +2254,7 @@ function Start-ManagerAction([string]$Action, [string]$SelectedModelId = '', [in
         'Status' { 15 }
         'Initialize' { 60 }
         'Install' { 14400 }
+        'Uninstall' { 1800 }
         'Start' { 240 }
         'Stop' { 120 }
         'SetActive' { 30 }
@@ -2505,7 +2517,20 @@ $script:ModelsList.AddHandler(
         $button = $eventArgs.OriginalSource
         if ($button -is [System.Windows.Controls.Button]) {
             $ctx = $button.DataContext
-            if ($ctx -and $ctx.InstallButtonEnabled) {
+            if ([string]$button.Tag -eq 'Uninstall') {
+                if ($ctx -and $ctx.UninstallEnabled) {
+                    $confirmText = 'Uninstall ' + [string]$ctx.Name + '? This permanently deletes its files from disk (' + [string]$ctx.Id + '). You can install it again later by downloading it.'
+                    $answer = [Windows.MessageBox]::Show(
+                        $confirmText,
+                        'Confirm uninstall',
+                        [Windows.MessageBoxButton]::YesNo,
+                        [Windows.MessageBoxImage]::Warning
+                    )
+                    if ($answer -eq [Windows.MessageBoxResult]::Yes) {
+                        Start-ManagerAction 'Uninstall' ([string]$ctx.Id)
+                    }
+                }
+            } elseif ($ctx -and $ctx.InstallButtonEnabled) {
                 # Install action
                 Start-ManagerAction 'Install' $ctx.Id
             } elseif ($ctx -and $ctx.QuickStartEnabled) {

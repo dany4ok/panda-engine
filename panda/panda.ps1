@@ -2155,6 +2155,72 @@ function Invoke-GuiAction([string]$Action, [string]$SelectedModelId, [int]$Conte
                 }
                 return [pscustomobject]@{ success = $true; message = ($m.label + ' is installed. It was not started.') }
             }
+            'uninstall' {
+                $m = Find-Model $SelectedModelId
+                if (-not $m) { return [pscustomobject]@{ success = $false; message = 'Model is not in the Panda Engine catalog.' } }
+                # Path guard: every deletion target must resolve inside the repo's
+                # models\ folder; anything else aborts before any file is touched.
+                $modelsRoot = [System.IO.Path]::GetFullPath((Join-Path $script:Repo 'models')) + [System.IO.Path]::DirectorySeparatorChar
+                $relTargets = @()
+                if ($m.artifact) { $relTargets += ('models\' + [string]$m.artifact) }
+                foreach ($f in @($m.files)) { if ($f.target) { $relTargets += [string]$f.target } }
+                if ($m.build) {
+                    if ($m.build.pack) { $relTargets += [string]$m.build.pack }
+                    if ($m.build.mtp) { $relTargets += [string]$m.build.mtp }
+                }
+                $fullTargets = @()
+                foreach ($rel in $relTargets) {
+                    $full = [System.IO.Path]::GetFullPath((Join-Path $script:Repo $rel))
+                    if (-not $full.StartsWith($modelsRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+                        return [pscustomobject]@{ success = $false; message = ('Uninstall refused: ' + $rel + ' resolves outside the models folder.') }
+                    }
+                    $fullTargets += $full
+                }
+                $mutex = Enter-BackendLifecycleLock
+                if (-not $mutex) { return [pscustomobject]@{ success = $false; message = 'Another backend lifecycle action is in progress; uninstall was not started.' } }
+                try {
+                    $route = Get-Route
+                    if ($route -and [string]$route.model -eq [string]$m.id) {
+                        $port = Get-ModelBackendPort $m
+                        # @() must wrap the whole if: PowerShell unrolls a single
+                        # listener to a bare CimInstance whose .Count is empty,
+                        # which silently skipped this refusal once (v0.4.9 bug).
+                        $listeners = @(if ($port -gt 0) { Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue })
+                        $routeProcAlive = $false
+                        if ($route.listener -and $route.listener.processId) {
+                            $routeProcAlive = [bool](Get-Process -Id ([int]$route.listener.processId) -ErrorAction SilentlyContinue)
+                        }
+                        if ($listeners.Count -gt 0 -or $routeProcAlive) {
+                            return [pscustomobject]@{ success = $false; message = ($m.label + ' is serving; stop it before uninstalling.') }
+                        }
+                    }
+                    if ($DryRun) {
+                        return [pscustomobject]@{ success = $true; message = ('[dry-run] ' + $m.label + ' would be uninstalled: ' + ($fullTargets -join ', ') + '; nothing was deleted and no state was saved.') }
+                    }
+                    $freed = [long]0
+                    $removed = 0
+                    foreach ($p in $fullTargets) {
+                        if (-not (Test-Path -LiteralPath $p)) { continue }
+                        $item = Get-Item -LiteralPath $p -Force -ErrorAction Stop
+                        if ($item.PSIsContainer) {
+                            $sum = (Get-ChildItem -LiteralPath $p -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
+                            if ($sum) { $freed += [long]$sum }
+                        } else {
+                            $freed += [long]$item.Length
+                        }
+                        Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction Stop
+                        $removed++
+                    }
+                    $s = Get-State
+                    $s.downloaded = @(@($s.downloaded) | Where-Object { [string]$_ -ne [string]$m.id })
+                    if ([string]$s.active -eq [string]$m.id) { $s.active = '' }
+                    Save-State $s
+                } finally {
+                    Exit-BackendLifecycleLock $mutex
+                }
+                $gb = [Math]::Round($freed / 1GB, 2)
+                return [pscustomobject]@{ success = $true; message = ($m.label + ' uninstalled: ' + $removed + ' path(s) removed, ' + $gb + ' GiB freed. Install downloads it again.') }
+            }
             'setactive' {
                 $m = Find-Model $SelectedModelId
                 if (-not $m) { return [pscustomobject]@{ success = $false; message = 'Model is not in the Panda Engine catalog.' } }
