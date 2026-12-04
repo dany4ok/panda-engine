@@ -2180,19 +2180,23 @@ function Invoke-GuiAction([string]$Action, [string]$SelectedModelId, [int]$Conte
                 if (-not $mutex) { return [pscustomobject]@{ success = $false; message = 'Another backend lifecycle action is in progress; uninstall was not started.' } }
                 try {
                     $route = Get-Route
-                    if ($route -and [string]$route.model -eq [string]$m.id) {
-                        $port = Get-ModelBackendPort $m
-                        # @() must wrap the whole if: PowerShell unrolls a single
-                        # listener to a bare CimInstance whose .Count is empty,
-                        # which silently skipped this refusal once (v0.4.9 bug).
-                        $listeners = @(if ($port -gt 0) { Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue })
-                        $routeProcAlive = $false
-                        if ($route.listener -and $route.listener.processId) {
-                            $routeProcAlive = [bool](Get-Process -Id ([int]$route.listener.processId) -ErrorAction SilentlyContinue)
-                        }
-                        if ($listeners.Count -gt 0 -or $routeProcAlive) {
-                            return [pscustomobject]@{ success = $false; message = ($m.label + ' is serving; stop it before uninstalling.') }
-                        }
+                    $port = Get-ModelBackendPort $m
+                    # @() must wrap the query: PowerShell unrolls a single
+                    # listener to a bare CimInstance whose .Count is empty,
+                    # which silently skipped this refusal once (v0.4.9 bug).
+                    $listeners = @(if ($port -gt 0) { Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue })
+                    $routeMatches = $route -and [string]$route.model -eq [string]$m.id
+                    $routeProcAlive = $false
+                    if ($routeMatches -and $route.listener -and $route.listener.processId) {
+                        $routeProcAlive = [bool](Get-Process -Id ([int]$route.listener.processId) -ErrorAction SilentlyContinue)
+                    }
+                    if ($routeMatches -and ($listeners.Count -gt 0 -or $routeProcAlive)) {
+                        return [pscustomobject]@{ success = $false; message = ($m.label + ' is serving; stop it before uninstalling.') }
+                    }
+                    # Route missing or unreadable: the running backend cannot be identified,
+                    # so refuse when this model's backend port is occupied rather than delete.
+                    if (-not $route -and $listeners.Count -gt 0) {
+                        return [pscustomobject]@{ success = $false; message = ('Route could not be read and port ' + $port + ' is occupied; stop the backend or free the port before uninstalling ' + $m.label + '.') }
                     }
                     if ($DryRun) {
                         return [pscustomobject]@{ success = $true; message = ('[dry-run] ' + $m.label + ' would be uninstalled: ' + ($fullTargets -join ', ') + '; nothing was deleted and no state was saved.') }

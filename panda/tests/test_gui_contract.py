@@ -293,6 +293,10 @@ class PandaGuiContractTests(unittest.TestCase):
         self.assertIn("@(if ($port -gt 0) { Get-NetTCPConnection", block)
         self.assertIn("$routeProcAlive", block)
         self.assertIn("-or $routeProcAlive", block)
+        # Route missing or unreadable with the backend port occupied: refuse
+        # rather than delete files of an unidentifiable backend.
+        self.assertIn("Route could not be read", block)
+        self.assertIn("if (-not $route", block)
         # Deletion happens under the lifecycle lock and updates state.
         self.assertIn("Enter-BackendLifecycleLock", block)
         self.assertLess(block.index("Enter-BackendLifecycleLock"), block.index("Remove-Item"))
