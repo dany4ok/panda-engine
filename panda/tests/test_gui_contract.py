@@ -283,6 +283,12 @@ class PandaGuiContractTests(unittest.TestCase):
         # Path guard runs before any deletion and rejects escapes from models\.
         self.assertIn("[System.IO.Path]::GetFullPath", block)
         self.assertIn("resolves outside the models folder", block)
+        # Absolute/drive-letter-embedded targets must refuse with the
+        # designed message, not fail loudly with a .NET exception.
+        self.assertIn("try {", block)
+        self.assertIn("catch {", block)
+        guard_index = block.index("try {")
+        self.assertLess(guard_index, block.index("Remove-Item"))
         self.assertLess(block.index("resolves outside the models folder"), block.index("Remove-Item"))
         # Serving models are refused.
         self.assertIn("is serving; stop it before uninstalling", block)

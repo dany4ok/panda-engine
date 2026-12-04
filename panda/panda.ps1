@@ -2170,7 +2170,13 @@ function Invoke-GuiAction([string]$Action, [string]$SelectedModelId, [int]$Conte
                 }
                 $fullTargets = @()
                 foreach ($rel in $relTargets) {
-                    $full = [System.IO.Path]::GetFullPath((Join-Path $script:Repo $rel))
+                    # Absolute or drive-letter-embedded targets cannot be resolved;
+                    # refuse with the designed message instead of failing loudly.
+                    try {
+                        $full = [System.IO.Path]::GetFullPath((Join-Path $script:Repo $rel))
+                    } catch {
+                        return [pscustomobject]@{ success = $false; message = ('Uninstall refused: ' + $rel + ' resolves outside the models folder.') }
+                    }
                     if (-not $full.StartsWith($modelsRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
                         return [pscustomobject]@{ success = $false; message = ('Uninstall refused: ' + $rel + ' resolves outside the models folder.') }
                     }
