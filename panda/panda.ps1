@@ -60,7 +60,10 @@ function Get-State {
             # States written before game mode existed have no gameMode key.
             if ($null -eq $s.PSObject.Properties['gameMode']) { Add-Member -InputObject $s -NotePropertyName gameMode -NotePropertyValue $false }
             if ($null -eq $s.PSObject.Properties['context']) { Add-Member -InputObject $s -NotePropertyName context -NotePropertyValue ([int]$script:cat.ninfer.context) }
-            if ([int]$s.context -notin @(65536, 90112, 98304, 131072)) { $s.context = [int]$script:cat.ninfer.context }
+            # Allowed context values depend on the active model's family: Qwen4 takes its own set.
+            $activeForContext = Find-Model ([string]$s.active)
+            $allowedContext = if ($activeForContext -and [string]$activeForContext.kind -eq 'qwen4') { @(32768, 65536, 131072, 262144, 524288) } else { @(65536, 90112, 98304, 131072) }
+            if ([int]$s.context -notin $allowedContext) { $s.context = [int]$script:cat.ninfer.context }
             # States written before parallel conversations existed have no concurrency key.
             if ($null -eq $s.PSObject.Properties['concurrency']) { Add-Member -InputObject $s -NotePropertyName concurrency -NotePropertyValue ([int]$script:cat.ninfer.concurrency) }
             if ([int]$s.concurrency -notin @(1, 2)) { $s.concurrency = [int]$script:cat.ninfer.concurrency }
@@ -811,6 +814,10 @@ function Ensure-Model($m) {
                 try { Invoke-Download $f.url (Join-Path $script:Repo $f.target) | Out-Null }
                 catch { Write-Host ("  ERROR: " + $_.Exception.Message); return $false }
             }
+        }
+        'qwen4' {
+            Write-Host '  Qwen4 files are copied into models\qwen4-35b-a3b by hand; there is nothing to download.'
+            return $false
         }
     }
     if (-not (Test-Model $m)) {
@@ -1783,12 +1790,16 @@ function Start-Model($m, $s, [switch]$AuthorizeGyroStop, [switch]$LockHeld) {
                     try {
                         $cfg = Get-Content -LiteralPath $cfgPath -Raw -Encoding UTF8 | ConvertFrom-Json
                         $ctx = [int]$s.context
+                        $changed = $false
                         if ($ctx -gt 0 -and $cfg.args) {
                             for ($i = 0; $i -lt $cfg.args.Count - 1; $i++) {
-                                if ([string]$cfg.args[$i] -eq '--max-ctx') { $cfg.args[$i + 1] = [string]$ctx }
+                                if ([string]$cfg.args[$i] -eq '--max-ctx' -and [string]$cfg.args[$i + 1] -ne [string]$ctx) {
+                                    $cfg.args[$i + 1] = [string]$ctx
+                                    $changed = $true
+                                }
                             }
-                            ($cfg | ConvertTo-Json -Depth 6) | Set-Content -LiteralPath $cfgPath -Encoding UTF8
                         }
+                        if ($changed) { ($cfg | ConvertTo-Json -Depth 6) | Set-Content -LiteralPath $cfgPath -Encoding UTF8 }
                     } catch {
                         Write-Host ('  WARNING: could not apply the saved context to ' + $m.serverConfig + ': ' + $_.Exception.Message)
                     }
@@ -2113,7 +2124,7 @@ function Get-GuiStatus {
                 installed  = [bool](Test-Model $m)
                 active     = ([string]$s.active -eq $modelId)
                 running    = ($backendRunning -and $routeModel -eq $modelId)
-                canInstall = $true
+                canInstall = ([string]$m.kind -ne 'qwen4')
             }
         }
     )
@@ -2169,6 +2180,7 @@ function Invoke-GuiAction([string]$Action, [string]$SelectedModelId, [int]$Conte
             'install' {
                 $m = Find-Model $SelectedModelId
                 if (-not $m) { return [pscustomobject]@{ success = $false; message = 'Model is not in the Panda Engine catalog.' } }
+                if ([string]$m.kind -eq 'qwen4') { return [pscustomobject]@{ success = $false; message = ($m.label + ': its files are copied into models\qwen4-35b-a3b by hand; Install has nothing to download.') } }
                 if (-not (Ensure-Model $m)) {
                     $missing = @(Get-MissingModelFiles $m)
                     $detail = if ($missing.Count) { ' Missing: ' + ($missing -join ', ') + '.' } else { '' }
@@ -2202,6 +2214,11 @@ function Invoke-GuiAction([string]$Action, [string]$SelectedModelId, [int]$Conte
                     if ($m.build.pack) { $relTargets += [string]$m.build.pack }
                     if ($m.build.mtp) { $relTargets += [string]$m.build.mtp }
                 }
+                if ([string]$m.kind -eq 'qwen4') {
+                    # Both Qwen4 entries share these folders: removing them uninstalls both.
+                    $relTargets += 'models\qwen4-35b-a3b'
+                    $relTargets += 'models\qwen4-35b-a3b-pack'
+                }
                 $fullTargets = @()
                 foreach ($rel in $relTargets) {
                     # Absolute or drive-letter-embedded targets cannot be resolved;
@@ -2233,6 +2250,10 @@ function Invoke-GuiAction([string]$Action, [string]$SelectedModelId, [int]$Conte
                     if ($routeMatches -and ($listeners.Count -gt 0 -or $routeProcAlive)) {
                         return [pscustomobject]@{ success = $false; message = ($m.label + ' is serving; stop it before uninstalling.') }
                     }
+                    # Qwen4 entries share one port and one model folder: any listener there belongs to Qwen4.
+                    if ([string]$m.kind -eq 'qwen4' -and $listeners.Count -gt 0) {
+                        return [pscustomobject]@{ success = $false; message = ('Another Qwen4 entry is serving on port ' + $port + '; stop it before uninstalling ' + $m.label + '.') }
+                    }
                     # Route missing or unreadable: the running backend cannot be identified,
                     # so refuse when this model's backend port is occupied rather than delete.
                     if (-not $route -and $listeners.Count -gt 0) {
@@ -2263,7 +2284,8 @@ function Invoke-GuiAction([string]$Action, [string]$SelectedModelId, [int]$Conte
                     Exit-BackendLifecycleLock $mutex
                 }
                 $gb = [Math]::Round($freed / 1GB, 2)
-                return [pscustomobject]@{ success = $true; message = ($m.label + ' uninstalled: ' + $removed + ' path(s) removed, ' + $gb + ' GiB freed. Install downloads it again.') }
+                $installNote = if ([string]$m.kind -eq 'qwen4') { ' Copy the files back by hand to use it again.' } else { ' Install downloads it again.' }
+                return [pscustomobject]@{ success = $true; message = ($m.label + ' uninstalled: ' + $removed + ' path(s) removed, ' + $gb + ' GiB freed.' + $installNote) }
             }
             'setactive' {
                 $m = Find-Model $SelectedModelId

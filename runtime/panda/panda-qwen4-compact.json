@@ -6,7 +6,7 @@
                  "--ple-gguf",
                  "C:\\Users\\x1p\\Desktop\\panda engine\\models\\qwen4-35b-a3b\\Qwen4-35B-A3B-PLE-Q8_0.gguf",
                  "--max-ctx",
-                 "90112",
+                 "131072",
                  "--kv",
                  "int8",
                  "--mtp",

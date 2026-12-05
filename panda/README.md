@@ -44,7 +44,15 @@ responses) to the active backend on an internal port:
 The catalog currently contains two Inkling variants, MiniCPM, Gyro-S and two Qwen4 entries
 (Compact with MTP, and Compact with the Loop 2-step adapter). Qwen4 is served by the Strata
 Q4-Lite engine: its model files live in `models\qwen4-35b-a3b\` and are copied there manually,
-not downloaded by Install. The two Qwen4 entries share those files; only one can run at a time. `panda.exe`
+not downloaded by Install. The two Qwen4 entries share those files; only one can run at a time.
+In the Settings panel Qwen4 offers 32K, 64K, 128K, 256K and 512K context (the other models keep
+their own limits). Its sampling defaults come from the Qwen4-35B-A3B model card (thinking mode:
+temperature 1.0, top_p 0.95, top_k 20, min_p 0, presence_penalty 0, repetition_penalty 1.0).
+The OpenCode config exposes the MTP variant as `panda-qwen4/qwen4-35b-a3b-compact`; the Loop
+variant is selected in the Panda Engine model library.
+Runtime note: the local `runtime\panda\serve\server.py` skips the `turn_at` key for the Strata
+Q4-Lite engine (it refuses unknown keys). The runtime folder is distributed separately from this
+repository. `panda.exe`
 opens the desktop Model Library; `panda.exe --console` opens the legacy text menu.
 `START.bat` is kept as a thin wrapper around `panda.exe`.
 `GET /_panda/status` reports the active model, its internal port and whether the backend

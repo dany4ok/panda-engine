@@ -189,7 +189,7 @@ class PandaGuiContractTests(unittest.TestCase):
         self.assertIn("$Context -notin @(65536, 90112, 98304, 131072)", context_block)
         self.assertIn("$m.kind -ne 'mini'", game_mode_block)
         self.assertIn("no backend was stopped or restarted", game_mode_block)
-        self.assertIn("if ([int]$s.context -notin @(65536, 90112, 98304, 131072))", self.manager)
+        self.assertIn("if ([int]$s.context -notin $allowedContext)", self.manager)
         self.assertIn("$modeValue -eq 'true' -and -not (Test-GameGuard)", game_mode_block)
 
     def test_parallel_conversation_validation_guards_unsupported_context(self):
@@ -341,6 +341,11 @@ class PandaInstallContractTests(unittest.TestCase):
         cls.manager = MANAGER_PATH.read_text(encoding="utf-8-sig")
         cls.catalog = json.loads((ROOT / "panda" / "catalog.json").read_text(encoding="utf-8-sig"))
         cls.components = json.loads((ROOT / "panda" / "components.json").read_text(encoding="utf-8-sig"))
+
+    def test_qwen4_context_values_survive_state_normalization(self):
+        block = extract_braced_block(self.manager, "function Get-State")
+        self.assertIn("'qwen4'", block)
+        self.assertIn("32768, 65536, 131072, 262144, 524288", block)
 
     def test_components_manifest_is_complete(self):
         components = self.components["components"]
