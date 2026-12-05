@@ -44,12 +44,19 @@ $script:GyroStartProcessId = 0
 $script:StateResetPending = [bool]$ResetState
 
 function Get-ModelContext($s, $m) {
-    # The active model's context is in $s.context; other models keep theirs in $s.contexts.<id>.
-    if ($s -and $m -and $s.PSObject.Properties['contexts'] -and $s.contexts) {
-        $entry = $s.contexts.PSObject.Properties[[string]$m.id]
-        if ($entry -and $null -ne $entry.Value) { return [int]$entry.Value }
+    # A model's own saved context wins; the active model may still hold it in the legacy global value.
+    if (-not $s -or -not $m) { return [int]$script:cat.ninfer.context }
+    if ($s.PSObject.Properties['contexts'] -and $s.contexts) {
+        $value = if ($s.contexts -is [System.Collections.IDictionary]) {
+            if ($s.contexts.Contains([string]$m.id)) { $s.contexts[[string]$m.id] } else { $null }
+        } else {
+            $entry = $s.contexts.PSObject.Properties[[string]$m.id]
+            if ($entry) { $entry.Value } else { $null }
+        }
+        if ($null -ne $value) { return [int]$value }
     }
-    if ($s) { return [int]$s.context }
+    if ([string]$s.active -eq [string]$m.id) { return [int]$s.context }
+    if ([string]$m.kind -eq 'qwen4') { return 131072 }
     return [int]$script:cat.ninfer.context
 }
 function Set-ModelContext($s, [string]$Id, [int]$Value) {
@@ -90,7 +97,8 @@ function Get-State {
             # States written before parallel conversations existed have no concurrency key.
             if ($null -eq $s.PSObject.Properties['concurrency']) { Add-Member -InputObject $s -NotePropertyName concurrency -NotePropertyValue ([int]$script:cat.ninfer.concurrency) }
             if ([int]$s.concurrency -notin @(1, 2)) { $s.concurrency = [int]$script:cat.ninfer.concurrency }
-            if ([int]$s.context -gt 90112 -and [int]$s.concurrency -eq 2) { $s.concurrency = [int]$script:cat.ninfer.concurrency }
+            # Parallel conversations belong to Inkling: clamp only while it is the active model.
+            if ($activeForContext -and [string]$activeForContext.kind -eq 'inkling' -and [int]$s.context -gt 90112 -and [int]$s.concurrency -eq 2) { $s.concurrency = [int]$script:cat.ninfer.concurrency }
             # Keep the (informational) roots in state in sync with the catalog.
             $s.roots = @{ inkling = $script:cat.roots.knownInkling; mini = $script:cat.roots.knownMini; gyro = $script:cat.roots.knownGyro }
             return $s
@@ -1772,10 +1780,12 @@ function Start-Model($m, $s, [switch]$AuthorizeGyroStop, [switch]$LockHeld) {
                 $cfg = if (Test-Path -LiteralPath $cfgPath) { Get-Content -LiteralPath $cfgPath -Raw -Encoding UTF8 | ConvertFrom-Json } else { @{} }
                 $cfg.artifact = $m.artifact
                 $cfg.context  = [int](Get-ModelContext $s $m)
+                if ([int]$cfg.context -notin @(65536, 90112, 98304, 131072)) { $cfg.context = [int]$script:cat.ninfer.context }
+                $effConcurrency = if ([int]$cfg.context -gt 90112) { 1 } else { [int]$s.concurrency }
                 if ($null -eq $cfg.PSObject.Properties['concurrency']) {
-                    $cfg | Add-Member -NotePropertyName concurrency -NotePropertyValue ([int]$s.concurrency)
+                    $cfg | Add-Member -NotePropertyName concurrency -NotePropertyValue ([int]$effConcurrency)
                 } else {
-                    $cfg.concurrency = [int]$s.concurrency
+                    $cfg.concurrency = [int]$effConcurrency
                 }
                 $cfg.reasoning = $script:cat.ninfer.reasoning
                 $cfg.port     = $backendPort
@@ -2149,6 +2159,9 @@ function Get-GuiStatus {
         }
     )
     $activeModel = Find-Model $s.active
+    # Every model's effective context, so the GUI never shows another model's value.
+    $contexts = [ordered]@{}
+    foreach ($cm in @($script:cat.models)) { $contexts[[string]$cm.id] = [int](Get-ModelContext $s $cm) }
     return [pscustomobject]@{
         success        = $true
         action         = 'status'
@@ -2158,7 +2171,7 @@ function Get-GuiStatus {
         apiConflict    = [bool]$apiConflict
         backendRunning = $backendRunning
         context        = [int]$s.context
-        contexts       = $s.contexts
+        contexts       = $contexts
         concurrency    = [int]$s.concurrency
         gameMode       = [bool]$s.gameMode
         routeModel     = $routeModel
@@ -2303,6 +2316,10 @@ function Invoke-GuiAction([string]$Action, [string]$SelectedModelId, [int]$Conte
                         foreach ($q in @($script:cat.models | Where-Object { [string]$_.kind -eq 'qwen4' })) {
                             $s.downloaded = @(@($s.downloaded) | Where-Object { [string]$_ -ne [string]$q.id })
                             if ([string]$s.active -eq [string]$q.id) { $s.active = '' }
+                            if ($s.contexts) {
+                                if ($s.contexts -is [System.Collections.IDictionary]) { $s.contexts.Remove([string]$q.id) }
+                                elseif ($s.contexts.PSObject.Properties[[string]$q.id]) { $s.contexts.PSObject.Properties.Remove([string]$q.id) }
+                            }
                         }
                     } else {
                         $s.downloaded = @(@($s.downloaded) | Where-Object { [string]$_ -ne [string]$m.id })
@@ -2365,6 +2382,7 @@ function Invoke-GuiAction([string]$Action, [string]$SelectedModelId, [int]$Conte
                 try {
                     $s = Get-State
                     $s.context = [int]$Context
+                    Set-ModelContext $s ([string]$m.id) $Context
                     if ($Concurrency -ge 0) { $s.concurrency = [int]$Concurrency }
                     Save-State $s
                 } finally {
