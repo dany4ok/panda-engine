@@ -28,3 +28,17 @@ Inkling's third answer still showed a degenerate numbered-token pattern
 
 These are small samples: one run per model, no repetition across runs. Treat the
 tok/s numbers as indicative, not a benchmark-grade comparison.
+
+## Run metadata
+
+- Date: 2026-12-05, same machine for both models (RTX 5070 Ti 16 GB).
+- API: Panda Engine `http://127.0.0.1:8081/v1`, one model loaded at a time.
+- Qwen4 Compact (MTP): Strata Q4-Lite engine, context 90112, KV int8, MTP spec 2.
+- Inkling 2 Mini Q2_K_XL: NInfer, context 90112, 2 parallel conversations allowed.
+- Requests: `max_tokens` 256 (bench) / 1200 (loop probe), default sampling of each
+  server config (Qwen4: the official Qwen thinking values).
+- Caveat: both models streamed reasoning only (`content_chars` 0), so tok/s counts
+  reasoning tokens too. Inkling reported 289/232 completion tokens for a 256 limit;
+  Qwen4 reported 256.
+- The Loop 2-step Qwen4 entry was not benchmarked (it shares port 8184 with the MTP
+  entry); its only runtime evidence is a start plus an 80-token request.
