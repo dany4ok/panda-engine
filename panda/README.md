@@ -39,8 +39,12 @@ responses) to the active backend on an internal port:
 | NInfer | 8181 | all Inkling 2 Mini variants |
 | Panda Engine (MiniCPM runtime) | 8182 | MiniCPM-V 4.7 35B A3B |
 | Gyro engine (bundled) | 8183 | Gyro Gyro S - model + pack + engine in Panda Engine |
+| Strata Q4-Lite engine (bundled in `runtime\qwen4-engine`) | 8184 | Qwen4 35B A3B Compact - MTP or Loop 2 steps |
 
-The catalog currently contains two Inkling variants, MiniCPM and Gyro-S. `panda.exe`
+The catalog currently contains two Inkling variants, MiniCPM, Gyro-S and two Qwen4 entries
+(Compact with MTP, and Compact with the Loop 2-step adapter). Qwen4 is served by the Strata
+Q4-Lite engine: its model files live in `models\qwen4-35b-a3b\` and are copied there manually,
+not downloaded by Install. The two Qwen4 entries share those files; only one can run at a time. `panda.exe`
 opens the desktop Model Library; `panda.exe --console` opens the legacy text menu.
 `START.bat` is kept as a thin wrapper around `panda.exe`.
 `GET /_panda/status` reports the active model, its internal port and whether the backend

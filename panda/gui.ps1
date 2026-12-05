@@ -1079,6 +1079,19 @@ function Update-SettingsControls {
                 $script:GameModeState.Text = 'Game Mode only applies to MiniCPM; no Gyro-S setting is changed.'
                 $script:SettingsSaveMessage.Text = 'Gyro-S settings are read-only here.'
             }
+            'qwen4' {
+                Add-ContextChoice '32K tokens' 32768
+                Add-ContextChoice '64K tokens' 65536
+                Add-ContextChoice '128K tokens' 131072
+                Add-ContextChoice '256K tokens' 262144
+                Add-ContextChoice '512K tokens' 524288
+                $script:ContextBox.IsEnabled = -not [bool]$script:PreviewState
+                $script:ConcurrencyBox.IsEnabled = $false
+                $script:ConcurrencyBox.SelectedIndex = -1
+                $script:ContextHelp.Text = 'Qwen4 context is saved for the next start. Larger context uses more memory and is slower.'
+                $script:GameModeState.Text = 'Game Mode only applies to MiniCPM.'
+                $script:SettingsSaveMessage.Text = if ($script:PreviewState) { 'Demo preview is read-only.' } else { 'Context applies on the next Qwen4 start.' }
+            }
             default {
                 Add-ContextChoice 'Runtime default' $savedContext
                 $script:ContextBox.IsEnabled = $false
@@ -1092,6 +1105,7 @@ function Update-SettingsControls {
         $desiredContext = $savedContext
         if ($model.kind -eq 'mini') { $desiredContext = if ($gameMode) { 65536 } else { 131072 } }
         if ($model.kind -eq 'gyro') { $desiredContext = 131072 }
+        if ($model.kind -eq 'qwen4' -and $desiredContext -notin @(32768, 65536, 131072, 262144, 524288)) { $desiredContext = 131072 }
         $selectedChoice = @($script:ContextBox.Items | Where-Object { [int]$_.Tag -eq $desiredContext } | Select-Object -First 1)
         if ($selectedChoice.Count -eq 0) { $selectedChoice = @($script:ContextBox.Items | Select-Object -First 1) }
         if ($selectedChoice.Count -gt 0) { $script:ContextBox.SelectedItem = $selectedChoice[0] }
@@ -1106,7 +1120,7 @@ function Update-SettingsControls {
         if ($model.serverConfig) { $fileNames += [string]$model.serverConfig }
         if ($fileNames.Count -eq 0) { $fileNames = @('Files are installed with the components') }
         $script:SettingsFiles.Text = $fileNames -join "`r`n"
-        $script:SaveSettingsButton.IsEnabled = (-not $script:PreviewState) -and ($model.kind -in @('inkling','mini'))
+        $script:SaveSettingsButton.IsEnabled = (-not $script:PreviewState) -and ($model.kind -in @('inkling','mini','qwen4'))
         if (-not $script:ApiStatus -and -not $script:PreviewState) {
             $script:GameModeToggle.IsEnabled = $false
             $script:GameModeToggle.IsChecked = $null
@@ -1707,6 +1721,10 @@ function Save-SelectedSettings {
     } elseif ($model.kind -eq 'mini') {
         $gameMode = ([bool]$script:GameModeToggle.IsChecked).ToString().ToLowerInvariant()
         Start-ManagerAction 'SetGameMode' ([string]$model.id) -1 $gameMode
+    } elseif ($model.kind -eq 'qwen4') {
+        if (-not $script:ContextBox.SelectedItem) { return }
+        $context = [int]$script:ContextBox.SelectedItem.Tag
+        Start-ManagerAction 'SetContext' ([string]$model.id) $context '' $false -1
     } else {
         $script:SettingsSaveMessage.Text = 'This model has no editable next-start settings in Panda Engine.'
     }
@@ -1884,9 +1902,9 @@ function Set-UiBusy([bool]$IsBusy) {
     $script:ModelsList.IsEnabled = -not $IsBusy
     $script:SettingsModelBox.IsEnabled = -not $IsBusy
     $settingsAvailable = (-not $IsBusy) -and [bool]$script:ApiStatus -and (-not $script:PreviewState)
-    $script:ContextBox.IsEnabled = $settingsAvailable -and ($script:SettingsModelBox.SelectedItem -and $script:SettingsModelBox.SelectedItem.kind -in @('inkling','mini'))
+    $script:ContextBox.IsEnabled = $settingsAvailable -and ($script:SettingsModelBox.SelectedItem -and $script:SettingsModelBox.SelectedItem.kind -in @('inkling','mini','qwen4'))
     $script:GameModeToggle.IsEnabled = $settingsAvailable -and ($script:SettingsModelBox.SelectedItem -and $script:SettingsModelBox.SelectedItem.kind -eq 'mini')
-    $script:SaveSettingsButton.IsEnabled = $settingsAvailable -and ($script:SettingsModelBox.SelectedItem -and $script:SettingsModelBox.SelectedItem.kind -in @('inkling','mini'))
+    $script:SaveSettingsButton.IsEnabled = $settingsAvailable -and ($script:SettingsModelBox.SelectedItem -and $script:SettingsModelBox.SelectedItem.kind -in @('inkling','mini','qwen4'))
     $script:HardwareRefreshButton.IsEnabled = -not $IsBusy
     $canStop = $script:ApiStatus -and $script:ApiStatus.apiRunning -and -not $script:ApiStatus.apiConflict
     $script:StopButton.IsEnabled = (-not $IsBusy) -and [bool]$canStop
@@ -1900,12 +1918,14 @@ function Convert-StatusToRows($Status) {
                 'inkling' { 'NInfer' }
                 'mini'    { 'MiniCPM' }
                 'gyro'    { 'Gyro-S' }
+                'qwen4'   { 'Qwen4 / Strata' }
                 default   { [string]$model.kind }
             }
             $runtimeGlyph = switch ([string]$model.kind) {
                 'inkling' { 'N' }
                 'mini'    { 'M' }
                 'gyro'    { 'G' }
+                'qwen4'   { 'Q' }
                 default   { 'AI' }
             }
             $installLabel = if ($model.installed) { 'Installed' } elseif ($model.canInstall) { 'Not installed' } else { 'Not installed' }

@@ -224,6 +224,18 @@ function Test-Model($m) {
             }
             return $true
         }
+        'qwen4' {
+            $poly = $script:cat.roots.knownMini
+            if (-not (Test-Path -LiteralPath (Join-Path $poly $m.serverConfig))) { return $false }
+            try { $cfg = Get-Content -LiteralPath (Join-Path $poly $m.serverConfig) -Raw -Encoding UTF8 | ConvertFrom-Json } catch { return $false }
+            foreach ($p in @($cfg.exe, $cfg.tokenizer)) {
+                if (-not (Test-FileSafe ([string]$p))) { return $false }
+            }
+            foreach ($a in $cfg.args) {
+                if ((Test-RootedPath ([string]$a)) -and -not (Test-FileSafe ([string]$a))) { return $false }
+            }
+            return $true
+        }
     }
     return $false
 }
@@ -811,7 +823,7 @@ function Ensure-Model($m) {
 }
 function Get-OtherRouterBackendPorts {
     $protected = @()
-    $allBackendPorts = @([int]$script:cat.ports.infer, [int]$script:cat.ports.mini, [int]$script:cat.ports.gyro)
+    $allBackendPorts = @([int]$script:cat.ports.infer, [int]$script:cat.ports.mini, [int]$script:cat.ports.gyro, [int]$script:cat.ports.qwen4)
     $ownRouterScript = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot 'core\router.py'))
     try { $allProcesses = @(Get-CimInstance Win32_Process -ErrorAction Stop) } catch {
         Write-Host '  WARNING: Cannot inspect running processes; protecting every backend port.'
@@ -864,6 +876,7 @@ function Get-ModelBackendPort($Model) {
         'inkling' { return [int]$script:cat.ports.infer }
         'mini'    { return [int]$script:cat.ports.mini }
         'gyro'    { return [int]$script:cat.ports.gyro }
+        'qwen4'   { return [int]$script:cat.ports.qwen4 }
         default   { return 0 }
     }
 }
@@ -922,7 +935,7 @@ function Test-BackendProcessSignature($Process, $Model, [int]$Port, [string]$Rol
         return ($approved -and $commandLine.IndexOf([string]$Model.artifact, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 -and
             (Test-CommandLineArgumentValue $commandLine '--port' ([string]$Port)))
     }
-    if ($Model.kind -in @('mini','gyro')) {
+    if ($Model.kind -in @('mini','gyro','qwen4')) {
         try {
             $pythonPath = [System.IO.Path]::GetFullPath((Join-Path $script:cat.roots.knownMini '.venv\Scripts\python.exe'))
             $actualPath = [System.IO.Path]::GetFullPath([string]$Process.ExecutablePath)
@@ -1152,7 +1165,7 @@ function Get-ManagedBackendOwnerForListener($Process, $Owners) {
 }
 
 function Get-ExpectedBackendModelName($Model, [string]$Role) {
-    if (-not $Model -or $Model.kind -notin @('mini','gyro')) { return '' }
+    if (-not $Model -or $Model.kind -notin @('mini','gyro','qwen4')) { return '' }
     $configs = if ($Role -eq 'GameGuard' -and $Model.kind -eq 'mini') {
         @([string]$script:cat.game.fastConfig, [string]$script:cat.game.cpuConfig)
     } else {
@@ -1166,7 +1179,7 @@ function Get-ExpectedBackendModelName($Model, [string]$Role) {
         } catch { continue }
         if (-not $identity) { continue }
         if ($Model.kind -eq 'mini' -and -not [string]::Equals($identity, $providerModel, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
-        if ($Model.kind -eq 'gyro' -and -not $identity.EndsWith($providerModel, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
+        if ($Model.kind -in @('gyro','qwen4') -and -not $identity.EndsWith($providerModel, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
         return $identity
     }
     return ''
@@ -1293,7 +1306,7 @@ function Exit-BackendLifecycleLock($Mutex) {
 function Wait-ManagedBackendReady($Model, [int]$Port, $Owner, [int]$TimeoutSeconds = 90) {
     $script:LastReadyBackend = $null
     $expectedModelName = Get-ExpectedBackendModelName $Model ([string]$Owner.Role)
-    if ($Model.kind -in @('mini','gyro') -and -not $expectedModelName) {
+    if ($Model.kind -in @('mini','gyro','qwen4') -and -not $expectedModelName) {
         Write-Host ("  ERROR: The configured model identity does not match " + $Model.label + '.')
         return $false
     }
@@ -1322,7 +1335,7 @@ function Wait-ManagedBackendReady($Model, [int]$Port, $Owner, [int]$TimeoutSecon
             try {
                 $health = Invoke-RestMethod -Uri ('http://127.0.0.1:' + $Port + '/health') -TimeoutSec 2
                 $healthy = ($health -eq 'ok') -or ([string]$health.status -eq 'ok')
-                if ($Model.kind -in @('mini','gyro')) {
+                if ($Model.kind -in @('mini','gyro','qwen4')) {
                     $healthy = ($healthy -and [string]::Equals([string]$health.model, $expectedModelName, [System.StringComparison]::OrdinalIgnoreCase))
                 }
             } catch {}
@@ -1762,6 +1775,27 @@ function Start-Model($m, $s, [switch]$AuthorizeGyroStop, [switch]$LockHeld) {
                 $python = Join-Path $root '.venv\Scripts\python.exe'
                 $started = Start-Process -FilePath $python -WorkingDirectory $root -WindowStyle Hidden -PassThru -ArgumentList @('serve\server.py','--engine','panda','--config',$m.serverConfig,'--port',[string]$backendPort)
             }
+            'qwen4' {
+                # Qwen4 runs on the Strata Q4-Lite engine copied into runtime\qwen4-engine.
+                $root = $script:cat.roots.knownMini
+                $cfgPath = Join-Path $root ([string]$m.serverConfig)
+                if (Test-Path -LiteralPath $cfgPath) {
+                    try {
+                        $cfg = Get-Content -LiteralPath $cfgPath -Raw -Encoding UTF8 | ConvertFrom-Json
+                        $ctx = [int]$s.context
+                        if ($ctx -gt 0 -and $cfg.args) {
+                            for ($i = 0; $i -lt $cfg.args.Count - 1; $i++) {
+                                if ([string]$cfg.args[$i] -eq '--max-ctx') { $cfg.args[$i + 1] = [string]$ctx }
+                            }
+                            ($cfg | ConvertTo-Json -Depth 6) | Set-Content -LiteralPath $cfgPath -Encoding UTF8
+                        }
+                    } catch {
+                        Write-Host ('  WARNING: could not apply the saved context to ' + $m.serverConfig + ': ' + $_.Exception.Message)
+                    }
+                }
+                $python = Join-Path $root '.venv\Scripts\python.exe'
+                $started = Start-Process -FilePath $python -WorkingDirectory $root -WindowStyle Hidden -PassThru -ArgumentList @('serve\server.py','--engine','panda','--config',$m.serverConfig,'--port',[string]$backendPort)
+            }
         }
         if (-not $started) {
             Write-Host '  ERROR: The backend launcher process could not be started.'
@@ -1790,7 +1824,7 @@ function Start-Model($m, $s, [switch]$AuthorizeGyroStop, [switch]$LockHeld) {
             return $false
         }
         $script:GyroStartOwnershipSaved = $true
-        if (-not (Wait-ManagedBackendReady $m $backendPort $owner)) {
+        if (-not (Wait-ManagedBackendReady $m $backendPort $owner $(if ($m.kind -eq 'qwen4') { 900 } else { 90 }))) {
             if (-not (Preserve-GyroAfterStartFailure $m $started 'readiness verification failed' -AuthorizeGyroStop:$AuthorizeGyroStop -OwnershipSaved:$true)) {
                 $stopResult = Stop-TrackedBackendOwner $owner
                 if ($stopResult -eq 'stopped' -or $stopResult -eq 'stale') {
@@ -2249,6 +2283,21 @@ function Invoke-GuiAction([string]$Action, [string]$SelectedModelId, [int]$Conte
             'setcontext' {
                 $m = Find-Model $SelectedModelId
                 if (-not $m) { return [pscustomobject]@{ success = $false; message = 'Model is not in the Panda Engine catalog.' } }
+                if ($m.kind -eq 'qwen4') {
+                    if ($Context -notin @(32768, 65536, 131072, 262144, 524288)) {
+                        return [pscustomobject]@{ success = $false; message = 'Qwen4 context must be 32768, 65536, 131072, 262144 or 524288.' }
+                    }
+                    $mutex = Enter-BackendLifecycleLock
+                    if (-not $mutex) { return [pscustomobject]@{ success = $false; message = 'Another backend lifecycle action is in progress; settings were not changed.' } }
+                    try {
+                        $s = Get-State
+                        $s.context = [int]$Context
+                        Save-State $s
+                    } finally {
+                        Exit-BackendLifecycleLock $mutex
+                    }
+                    return [pscustomobject]@{ success = $true; message = ('Qwen4 context ' + $Context + ' saved for the next start; the running backend was not changed.') }
+                }
                 if ($m.kind -ne 'inkling' -or $Context -notin @(65536, 90112, 98304, 131072)) {
                     return [pscustomobject]@{ success = $false; message = 'Context must be an allowed Inkling next-start value: 65536, 90112, 98304, or 131072.' }
                 }

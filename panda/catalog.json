@@ -11,7 +11,8 @@
     "api": 8081,
     "infer": 8181,
     "mini": 8182,
-    "gyro": 8183
+    "gyro": 8183,
+    "qwen4": 8184
   },
   "ninfer": {
     "releasesApi": "https://api.github.com/repos/iamwavecut/ninfer-all/releases/latest",
@@ -87,6 +88,22 @@
         "pack": "models\\gyro-s-pack",
         "mtp": "models\\gyro-s-mtp"
       }
+    },
+    {
+      "id": "qwen4-compact",
+      "kind": "qwen4",
+      "label": "Qwen4 35B A3B (Compact, MTP)",
+      "provider": "panda/qwen4-35b-a3b-compact",
+      "serverConfig": "panda-qwen4-compact.json",
+      "port": 8184
+    },
+    {
+      "id": "qwen4-compact-loop",
+      "kind": "qwen4",
+      "label": "Qwen4 35B A3B (Compact, Loop 2 steps)",
+      "provider": "panda/qwen4-35b-a3b-compact",
+      "serverConfig": "panda-qwen4-compact-loop.json",
+      "port": 8184
     }
   ]
 }

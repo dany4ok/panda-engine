@@ -360,7 +360,7 @@ class PandaInstallContractTests(unittest.TestCase):
 
     def test_every_catalog_model_can_be_installed(self):
         catalog_models = {m["id"]: m for m in self.catalog["models"]}
-        self.assertEqual(len(catalog_models), 4)
+        self.assertEqual(len(catalog_models), 6)
         for model_id, model in catalog_models.items():
             with self.subTest(model=model_id):
                 if model["kind"] == "inkling":
@@ -371,6 +371,8 @@ class PandaInstallContractTests(unittest.TestCase):
                     self.assertTrue(model.get("files"), "gyro needs its model files")
                     self.assertTrue(model.get("build", {}).get("pack"))
                     self.assertTrue(model.get("build", {}).get("mtp"))
+                elif model["kind"] == "qwen4":
+                    self.assertTrue(model.get("serverConfig"), "qwen4 needs a server config")
                 else:
                     self.fail("unknown model kind " + str(model["kind"]))
 

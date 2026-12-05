@@ -30,7 +30,7 @@ HOP_BY_HOP = {
     "te", "trailer", "transfer-encoding", "upgrade", "host",
 }
 
-BACKEND_PORTS = {8181, 8182, 8183}
+BACKEND_PORTS = {8181, 8182, 8183, 8184}
 MAX_REQUEST_BODY_BYTES = 64 * 1024 * 1024
 MAX_CHUNK_HEADER_BYTES = 8192
 MAX_TRAILER_LINES = 32
@@ -383,7 +383,7 @@ def _route_owner_valid(route, port, connected_listener_pid=None):
             return False
         if str(route.get("generation", "")) == "":
             return False
-        if str(route.get("kind", "")) not in ("inkling", "mini", "gyro"):
+        if str(route.get("kind", "")) not in ("inkling", "mini", "gyro", "qwen4"):
             return False
     except (KeyError, TypeError, ValueError):
         return False
@@ -449,7 +449,7 @@ def _route_owner_valid(route, port, connected_listener_pid=None):
         return False
     if role == "Server":
         return actual_listener_pid == owner_pid or (
-            route.get("kind") in ("mini", "gyro")
+            route.get("kind") in ("mini", "gyro", "qwen4")
             and ntpath.basename(listener_identity["executable_path"]).casefold() in ("python.exe", "pythonw.exe")
         )
     if role == "InklingLauncher":
@@ -533,7 +533,7 @@ def _health_from_verified_connection(connection, route):
             status_ok = False
         if not status_ok:
             return False
-        if route.get("kind") in ("mini", "gyro"):
+        if route.get("kind") in ("mini", "gyro", "qwen4"):
             return (
                 isinstance(health, dict)
                 and str(health.get("model", "")).casefold() == str(route.get("expectedModelName", "")).casefold()

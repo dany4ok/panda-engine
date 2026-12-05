@@ -1,0 +1,40 @@
+﻿{
+    "exe":  "C:\\Users\\x1p\\Desktop\\panda engine\\runtime\\qwen4-engine\\strata-q4-lite.exe",
+    "args":  [
+                 "--model",
+                 "C:\\Users\\x1p\\Desktop\\panda engine\\models\\qwen4-35b-a3b\\Qwen4-35B-A3B-Compact.strata",
+                 "--ple-gguf",
+                 "C:\\Users\\x1p\\Desktop\\panda engine\\models\\qwen4-35b-a3b\\Qwen4-35B-A3B-PLE-Q8_0.gguf",
+                 "--max-ctx",
+                 "90112",
+                 "--kv",
+                 "int8",
+                 "--mtp",
+                 "C:\\Users\\x1p\\Desktop\\panda engine\\models\\qwen4-35b-a3b\\Qwen4-35B-A3B-MTP.strata",
+                 "--spec",
+                 "2",
+                 "--vram-reserve",
+                 "1536"
+             ],
+    "cwd":  "C:\\Users\\x1p\\Desktop\\panda engine\\runtime\\qwen4-engine",
+    "tokenizer":  "C:\\Users\\x1p\\Desktop\\panda engine\\models\\qwen4-35b-a3b-pack\\tokenizer",
+    "model_name":  "qwen4-35b-a3b-compact",
+    "display_name":  "Qwen4 35B A3B (Compact, MTP)",
+    "log":  "C:\\Users\\x1p\\Desktop\\panda engine\\logs\\panda-qwen4-compact.log",
+    "lib_dirs":  [
+
+                 ],
+    "port":  8184,
+    "gpu":  0,
+    "gpus_asked":  true,
+    "sampling":  {
+                     "temperature":  1.0,
+                     "top_p":  0.95,
+                     "top_k":  20,
+                     "min_p":  0.0,
+                     "presence_penalty":  0.0,
+                     "repetition_penalty":  1.0
+                 },
+    "repeat_stop_tokens":  64,
+    "reasoning_loop_recovery":  "recover"
+}

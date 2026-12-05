@@ -762,7 +762,81 @@
                                                                                     }
                                                                    }
                                                }
-                                }
+                                },
+    "panda-qwen4":  {
+                        "name":  "Panda Engine Qwen4 (local)",
+                        "package":  "@opencode/ai/providers/openai-compatible",
+                        "settings":  {
+                                         "baseURL":  "http://127.0.0.1:8081/v1",
+                                         "apiKey":  "panda-local-token",
+                                         "headerTimeout":  900000,
+                                         "chunkTimeout":  120000
+                                     },
+                        "models":  {
+                                       "qwen4-35b-a3b-compact":  {
+                                                                     "name":  "Qwen4 35B A3B Compact (Panda Engine / Strata)",
+                                                                     "modelID":  "qwen4-35b-a3b-compact",
+                                                                     "capabilities":  {
+                                                                                          "tools":  true,
+                                                                                          "input":  [
+                                                                                                        "text"
+                                                                                                    ],
+                                                                                          "output":  [
+                                                                                                         "text"
+                                                                                                     ]
+                                                                                      },
+                                                                     "limit":  {
+                                                                                   "context":  524288,
+                                                                                   "output":  16384
+                                                                               },
+                                                                     "settings":  {
+                                                                                      "cache":  {
+                                                                                                    "warming":  false
+                                                                                                }
+                                                                                  },
+                                                                     "body":  {
+                                                                                  "reasoning_effort":  "high"
+                                                                              },
+                                                                     "variants":  [
+                                                                                      {
+                                                                                          "id":  "low",
+                                                                                          "name":  "Low thinking",
+                                                                                          "body":  {
+                                                                                                       "reasoning_effort":  "low"
+                                                                                                   }
+                                                                                      },
+                                                                                      {
+                                                                                          "id":  "medium",
+                                                                                          "name":  "Medium thinking",
+                                                                                          "body":  {
+                                                                                                       "reasoning_effort":  "medium"
+                                                                                                   }
+                                                                                      },
+                                                                                      {
+                                                                                          "id":  "high",
+                                                                                          "name":  "High thinking (default)",
+                                                                                          "body":  {
+                                                                                                       "reasoning_effort":  "high"
+                                                                                                   }
+                                                                                      },
+                                                                                      {
+                                                                                          "id":  "xhigh",
+                                                                                          "name":  "Very high thinking",
+                                                                                          "body":  {
+                                                                                                       "reasoning_effort":  "xhigh"
+                                                                                                   }
+                                                                                      },
+                                                                                      {
+                                                                                          "id":  "off",
+                                                                                          "name":  "No thinking",
+                                                                                          "body":  {
+                                                                                                       "reasoning_effort":  "off"
+                                                                                                   }
+                                                                                      }
+                                                                                  ]
+                                                                 }
+                                   }
+                    }
                   },
     "experimental":  {
                          "background_compaction":  true,
