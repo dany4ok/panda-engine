@@ -1,6 +1,6 @@
 ﻿{
   "version": 1,
-  "managedProviders": ["ninfer", "panda-mini", "panda"],
+  "managedProviders": ["ninfer", "panda-mini", "panda", "panda-qwen4"],
   "roots": {
     "knownInkling": "C:\\Users\\x1p\\Desktop\\inkling 2 mini",
     "knownMini": "runtime\\panda",
@@ -93,7 +93,7 @@
       "id": "qwen4-compact",
       "kind": "qwen4",
       "label": "Qwen4 35B A3B (Compact, MTP)",
-      "provider": "panda/qwen4-35b-a3b-compact",
+      "provider": "panda-qwen4/qwen4-35b-a3b-compact",
       "serverConfig": "panda-qwen4-compact.json",
       "port": 8184
     },
@@ -101,7 +101,7 @@
       "id": "qwen4-compact-loop",
       "kind": "qwen4",
       "label": "Qwen4 35B A3B (Compact, Loop 2 steps)",
-      "provider": "panda/qwen4-35b-a3b-compact",
+      "provider": "panda-qwen4/qwen4-35b-a3b-compact",
       "serverConfig": "panda-qwen4-compact-loop.json",
       "port": 8184
     }

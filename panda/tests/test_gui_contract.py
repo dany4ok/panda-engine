@@ -196,7 +196,7 @@ class PandaGuiContractTests(unittest.TestCase):
         context_block = extract_braced_block(self.manager, "'setcontext' {")
         self.assertIn("$Concurrency -notin @(1, 2)", context_block)
         self.assertIn("$effectiveConcurrency -eq 2 -and $Context -gt 90112", context_block)
-        self.assertIn("if ([int]$s.context -gt 90112 -and [int]$s.concurrency -eq 2)", self.manager)
+        self.assertIn("if ($activeForContext -and [string]$activeForContext.kind -eq 'inkling' -and [int]$s.context -gt 90112 -and [int]$s.concurrency -eq 2)", self.manager)
         self.assertIn("if ($Concurrency -ge 0) { $s.concurrency = [int]$Concurrency }", context_block)
         self.assertIn("Update-ConcurrencyAvailability", self.gui)
 
@@ -324,7 +324,7 @@ class PandaGuiContractTests(unittest.TestCase):
 
     def test_managed_providers_come_from_catalog(self):
         catalog = json.loads((ROOT / "panda" / "catalog.json").read_text(encoding="utf-8-sig"))
-        self.assertEqual(catalog["managedProviders"], ["ninfer", "panda-mini", "panda"])
+        self.assertEqual(catalog["managedProviders"], ["ninfer", "panda-mini", "panda", "panda-qwen4"])
         self.assertIn("@($script:cat.managedProviders)", self.manager)
         self.assertNotIn("'panda','ninfer','panda-mini','panda','panda'", self.manager)
 
