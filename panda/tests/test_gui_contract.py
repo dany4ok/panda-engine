@@ -346,6 +346,8 @@ class PandaInstallContractTests(unittest.TestCase):
         block = extract_braced_block(self.manager, "function Get-State")
         self.assertIn("'qwen4'", block)
         self.assertIn("32768, 65536, 131072, 262144, 524288", block)
+        self.assertIn("function Get-ModelContext", self.manager)
+        self.assertIn("Get-ModelContext $s $m", self.manager)
 
     def test_components_manifest_is_complete(self):
         components = self.components["components"]

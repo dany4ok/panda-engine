@@ -1,0 +1,37 @@
+{
+ "base": "http://127.0.0.1:8081/v1",
+ "model": "inkling-2-mini",
+ "vram_before_mib": 14774,
+ "vram_after_mib": 14761,
+ "single": [
+  {
+   "total_s": 1.829,
+   "ttfa_s": 0.068,
+   "gen_s": 1.76,
+   "out_tokens": 289,
+   "raw_tok_s": 164.17,
+   "reasoning_tokens": null,
+   "reasoning_chars": 1157,
+   "content_chars": 0,
+   "prompt_tokens": null
+  },
+  {
+   "total_s": 2.012,
+   "ttfa_s": 0.133,
+   "gen_s": 1.878,
+   "out_tokens": 232,
+   "raw_tok_s": 123.5,
+   "reasoning_tokens": null,
+   "reasoning_chars": 928,
+   "content_chars": 0,
+   "prompt_tokens": null
+  }
+ ],
+ "two_lane_wall_s": 2.387,
+ "two_lane_aggregate_tok_s": 187.23,
+ "two_lane_total_out": 447,
+ "two_lane_ttfa_s": [
+  0.089,
+  0.058
+ ]
+}

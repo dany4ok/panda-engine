@@ -1,0 +1,37 @@
+{
+ "base": "http://127.0.0.1:8081/v1",
+ "model": "qwen4-35b-a3b-compact",
+ "vram_before_mib": 13013,
+ "vram_after_mib": 13021,
+ "single": [
+  {
+   "total_s": 2.36,
+   "ttfa_s": 0.156,
+   "gen_s": 2.204,
+   "out_tokens": 256,
+   "raw_tok_s": 116.15,
+   "reasoning_tokens": null,
+   "reasoning_chars": 1068,
+   "content_chars": 0,
+   "prompt_tokens": 44
+  },
+  {
+   "total_s": 2.105,
+   "ttfa_s": 0.144,
+   "gen_s": 1.961,
+   "out_tokens": 256,
+   "raw_tok_s": 130.53,
+   "reasoning_tokens": null,
+   "reasoning_chars": 657,
+   "content_chars": 0,
+   "prompt_tokens": 39
+  }
+ ],
+ "two_lane_wall_s": 4.688,
+ "two_lane_aggregate_tok_s": 109.22,
+ "two_lane_total_out": 512,
+ "two_lane_ttfa_s": [
+  2.122,
+  0.122
+ ]
+}

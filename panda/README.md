@@ -46,7 +46,9 @@ The catalog currently contains two Inkling variants, MiniCPM, Gyro-S and two Qwe
 Q4-Lite engine: its model files live in `models\qwen4-35b-a3b\` and are copied there manually,
 not downloaded by Install. The two Qwen4 entries share those files; only one can run at a time.
 In the Settings panel Qwen4 offers 32K, 64K, 128K, 256K and 512K context (the other models keep
-their own limits). Its sampling defaults come from the Qwen4-35B-A3B model card (thinking mode:
+their own limits); each model keeps its own saved context. Changing a model's context updates
+its server config (`runtime\panda\panda-*.json`) on the next start. Its sampling defaults come
+from the Qwen4-35B-A3B model card (https://huggingface.co/Qwen/Qwen4-35B-A3B; thinking mode:
 temperature 1.0, top_p 0.95, top_k 20, min_p 0, presence_penalty 0, repetition_penalty 1.0).
 The OpenCode config exposes the MTP variant as `panda-qwen4/qwen4-35b-a3b-compact`; the Loop
 variant is selected in the Panda Engine model library.

@@ -1044,6 +1044,10 @@ function Update-SettingsControls {
         $script:ContextBox.Items.Clear()
         if ($model.kind -eq 'mini') { $script:ReadPicturesBox.SelectedIndex = 0 } else { $script:ReadPicturesBox.SelectedIndex = 1 }
         $savedContext = if ($script:ApiStatus -and $script:ApiStatus.context) { [int]$script:ApiStatus.context } else { [int]$script:Catalog.ninfer.context }
+        if ($script:ApiStatus -and $script:ApiStatus.contexts) {
+            $ownContext = $script:ApiStatus.contexts.PSObject.Properties[[string]$model.id]
+            if ($ownContext -and $null -ne $ownContext.Value) { $savedContext = [int]$ownContext.Value }
+        }
         $savedConcurrency = if ($script:ApiStatus -and $script:ApiStatus.concurrency) { [int]$script:ApiStatus.concurrency } else { [int]$script:Catalog.ninfer.concurrency }
         $gameMode = [bool]($script:ApiStatus -and $script:ApiStatus.gameMode)
         $script:GameModeToggle.IsEnabled = ($model.kind -eq 'mini') -and (-not $script:PreviewState)

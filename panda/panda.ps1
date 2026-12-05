@@ -43,6 +43,23 @@ $script:GyroStartOwnershipSaved = $false
 $script:GyroStartProcessId = 0
 $script:StateResetPending = [bool]$ResetState
 
+function Get-ModelContext($s, $m) {
+    # The active model's context is in $s.context; other models keep theirs in $s.contexts.<id>.
+    if ($s -and $m -and $s.PSObject.Properties['contexts'] -and $s.contexts) {
+        $entry = $s.contexts.PSObject.Properties[[string]$m.id]
+        if ($entry -and $null -ne $entry.Value) { return [int]$entry.Value }
+    }
+    if ($s) { return [int]$s.context }
+    return [int]$script:cat.ninfer.context
+}
+function Set-ModelContext($s, [string]$Id, [int]$Value) {
+    if (-not $s -or -not $Id) { return }
+    if (-not $s.PSObject.Properties['contexts'] -or $null -eq $s.contexts) {
+        Add-Member -InputObject $s -NotePropertyName contexts -NotePropertyValue ([pscustomobject]@{}) -Force
+    }
+    if ($s.contexts -is [System.Collections.IDictionary]) { $s.contexts[$Id] = $Value }
+    else { $s.contexts | Add-Member -NotePropertyName $Id -NotePropertyValue $Value -Force }
+}
 function Get-State {
     if ($script:StateResetPending) {
         $resetMutex = Enter-BackendLifecycleLock
@@ -60,8 +77,14 @@ function Get-State {
             # States written before game mode existed have no gameMode key.
             if ($null -eq $s.PSObject.Properties['gameMode']) { Add-Member -InputObject $s -NotePropertyName gameMode -NotePropertyValue $false }
             if ($null -eq $s.PSObject.Properties['context']) { Add-Member -InputObject $s -NotePropertyName context -NotePropertyValue ([int]$script:cat.ninfer.context) }
-            # Allowed context values depend on the active model's family: Qwen4 takes its own set.
+            if ($null -eq $s.PSObject.Properties['contexts']) { Add-Member -InputObject $s -NotePropertyName contexts -NotePropertyValue ([pscustomobject]@{}) }
+            # The active model's own saved context wins over the legacy global value.
             $activeForContext = Find-Model ([string]$s.active)
+            if ($activeForContext) {
+                $ownContext = if ($s.contexts) { $s.contexts.PSObject.Properties[[string]$activeForContext.id] } else { $null }
+                if ($ownContext -and $null -ne $ownContext.Value) { $s.context = [int]$ownContext.Value }
+            }
+            # Allowed context values depend on the active model's family: Qwen4 takes its own set.
             $allowedContext = if ($activeForContext -and [string]$activeForContext.kind -eq 'qwen4') { @(32768, 65536, 131072, 262144, 524288) } else { @(65536, 90112, 98304, 131072) }
             if ([int]$s.context -notin $allowedContext) { $s.context = [int]$script:cat.ninfer.context }
             # States written before parallel conversations existed have no concurrency key.
@@ -80,6 +103,7 @@ function Get-State {
         active       = ''
         gameMode     = $false
         context      = [int]$script:cat.ninfer.context
+        contexts     = @{}
         concurrency  = [int]$script:cat.ninfer.concurrency
         roots        = @{ inkling = $script:cat.roots.knownInkling; mini = $script:cat.roots.knownMini; gyro = $script:cat.roots.knownGyro }
     }
@@ -1747,7 +1771,7 @@ function Start-Model($m, $s, [switch]$AuthorizeGyroStop, [switch]$LockHeld) {
                 $cfgPath = Join-Path $script:Repo 'config.json'
                 $cfg = if (Test-Path -LiteralPath $cfgPath) { Get-Content -LiteralPath $cfgPath -Raw -Encoding UTF8 | ConvertFrom-Json } else { @{} }
                 $cfg.artifact = $m.artifact
-                $cfg.context  = [int]$s.context
+                $cfg.context  = [int](Get-ModelContext $s $m)
                 if ($null -eq $cfg.PSObject.Properties['concurrency']) {
                     $cfg | Add-Member -NotePropertyName concurrency -NotePropertyValue ([int]$s.concurrency)
                 } else {
@@ -1786,20 +1810,16 @@ function Start-Model($m, $s, [switch]$AuthorizeGyroStop, [switch]$LockHeld) {
                 # Qwen4 runs on the Strata Q4-Lite engine copied into runtime\qwen4-engine.
                 $root = $script:cat.roots.knownMini
                 $cfgPath = Join-Path $root ([string]$m.serverConfig)
+                # Apply the model's saved context to its config, touching only the --max-ctx value.
                 if (Test-Path -LiteralPath $cfgPath) {
                     try {
-                        $cfg = Get-Content -LiteralPath $cfgPath -Raw -Encoding UTF8 | ConvertFrom-Json
-                        $ctx = [int]$s.context
-                        $changed = $false
-                        if ($ctx -gt 0 -and $cfg.args) {
-                            for ($i = 0; $i -lt $cfg.args.Count - 1; $i++) {
-                                if ([string]$cfg.args[$i] -eq '--max-ctx' -and [string]$cfg.args[$i + 1] -ne [string]$ctx) {
-                                    $cfg.args[$i + 1] = [string]$ctx
-                                    $changed = $true
-                                }
-                            }
+                        $ctx = [int](Get-ModelContext $s $m)
+                        $raw = Get-Content -LiteralPath $cfgPath -Raw -Encoding UTF8
+                        $pattern = '("--max-ctx"\s*,\s*")[^"]+(")'
+                        if ($ctx -gt 0 -and [regex]::IsMatch($raw, $pattern)) {
+                            $updated = [regex]::Replace($raw, $pattern, { param($mm) $mm.Groups[1].Value + [string]$ctx + $mm.Groups[2].Value })
+                            if ($updated -ne $raw) { [System.IO.File]::WriteAllText($cfgPath, $updated, (New-Object System.Text.UTF8Encoding($false))) }
                         }
-                        if ($changed) { ($cfg | ConvertTo-Json -Depth 6) | Set-Content -LiteralPath $cfgPath -Encoding UTF8 }
                     } catch {
                         Write-Host ('  WARNING: could not apply the saved context to ' + $m.serverConfig + ': ' + $_.Exception.Message)
                     }
@@ -2138,6 +2158,7 @@ function Get-GuiStatus {
         apiConflict    = [bool]$apiConflict
         backendRunning = $backendRunning
         context        = [int]$s.context
+        contexts       = $s.contexts
         concurrency    = [int]$s.concurrency
         gameMode       = [bool]$s.gameMode
         routeModel     = $routeModel
@@ -2250,9 +2271,9 @@ function Invoke-GuiAction([string]$Action, [string]$SelectedModelId, [int]$Conte
                     if ($routeMatches -and ($listeners.Count -gt 0 -or $routeProcAlive)) {
                         return [pscustomobject]@{ success = $false; message = ($m.label + ' is serving; stop it before uninstalling.') }
                     }
-                    # Qwen4 entries share one port and one model folder: any listener there belongs to Qwen4.
+                    # Qwen4 entries share one port and one model folder: any listener there blocks the delete.
                     if ([string]$m.kind -eq 'qwen4' -and $listeners.Count -gt 0) {
-                        return [pscustomobject]@{ success = $false; message = ('Another Qwen4 entry is serving on port ' + $port + '; stop it before uninstalling ' + $m.label + '.') }
+                        return [pscustomobject]@{ success = $false; message = ('A backend is serving on port ' + $port + ' (shared by the Qwen4 entries); stop it before uninstalling ' + $m.label + '.') }
                     }
                     # Route missing or unreadable: the running backend cannot be identified,
                     # so refuse when this model's backend port is occupied rather than delete.
@@ -2277,8 +2298,16 @@ function Invoke-GuiAction([string]$Action, [string]$SelectedModelId, [int]$Conte
                         $removed++
                     }
                     $s = Get-State
-                    $s.downloaded = @(@($s.downloaded) | Where-Object { [string]$_ -ne [string]$m.id })
-                    if ([string]$s.active -eq [string]$m.id) { $s.active = '' }
+                    if ([string]$m.kind -eq 'qwen4') {
+                        # Both Qwen4 entries shared the deleted folders: clear both from state.
+                        foreach ($q in @($script:cat.models | Where-Object { [string]$_.kind -eq 'qwen4' })) {
+                            $s.downloaded = @(@($s.downloaded) | Where-Object { [string]$_ -ne [string]$q.id })
+                            if ([string]$s.active -eq [string]$q.id) { $s.active = '' }
+                        }
+                    } else {
+                        $s.downloaded = @(@($s.downloaded) | Where-Object { [string]$_ -ne [string]$m.id })
+                        if ([string]$s.active -eq [string]$m.id) { $s.active = '' }
+                    }
                     Save-State $s
                 } finally {
                     Exit-BackendLifecycleLock $mutex
@@ -2313,12 +2342,13 @@ function Invoke-GuiAction([string]$Action, [string]$SelectedModelId, [int]$Conte
                     if (-not $mutex) { return [pscustomobject]@{ success = $false; message = 'Another backend lifecycle action is in progress; settings were not changed.' } }
                     try {
                         $s = Get-State
-                        $s.context = [int]$Context
+                        Set-ModelContext $s ([string]$m.id) $Context
+                        if ([string]$s.active -eq [string]$m.id) { $s.context = [int]$Context }
                         Save-State $s
                     } finally {
                         Exit-BackendLifecycleLock $mutex
                     }
-                    return [pscustomobject]@{ success = $true; message = ('Qwen4 context ' + $Context + ' saved for the next start; the running backend was not changed.') }
+                    return [pscustomobject]@{ success = $true; message = ('Qwen4 context ' + $Context + ' saved for the next ' + $m.label + ' start; the running backend was not changed.') }
                 }
                 if ($m.kind -ne 'inkling' -or $Context -notin @(65536, 90112, 98304, 131072)) {
                     return [pscustomobject]@{ success = $false; message = 'Context must be an allowed Inkling next-start value: 65536, 90112, 98304, or 131072.' }
